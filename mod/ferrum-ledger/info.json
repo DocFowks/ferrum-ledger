@@ -1,0 +1,11 @@
+{
+  "name": "ferrum-ledger",
+  "version": "0.0.1",
+  "title": "Ferrum Ledger",
+  "author": "Fowks",
+  "factorio_version": "2.1",
+  "description": "A networked storage ledger: cartridges hold item counts, one searchable desk reaches them all.",
+  "dependencies": [
+    "base >= 2.1.0"
+  ]
+}

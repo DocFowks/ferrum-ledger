@@ -29,9 +29,9 @@ end)
 
 T.it("accepts custom-input names as events", function()
   local ev, s, hit = Events.new(), fake_script(), false
-  ev:on("ns-interact", function() hit = true end)
+  ev:on("ldg-interact", function() hit = true end)
   ev:bind(s)
-  s.events["ns-interact"]({})
+  s.events["ldg-interact"]({})
   T.truthy(hit)
 end)
 

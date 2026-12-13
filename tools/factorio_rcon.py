@@ -289,10 +289,10 @@ def scenario_mp_probe(exe, cfg, seed) -> bool:
 
     def before(rcon):
         # state kept outside storage (the classic multiplayer bug): the client joining later does not have it
-        rcon.cmd("/sc ns_probe_flag = true")
+        rcon.cmd("/sc ldg_probe_flag = true")
 
     def body(rcon):
-        print("    server flag:", rcon.cmd("/sc rcon.print(tostring(ns_probe_flag)) if ns_probe_flag then local p = game.players[1].position "
+        print("    server flag:", rcon.cmd("/sc rcon.print(tostring(ldg_probe_flag)) if ldg_probe_flag then local p = game.players[1].position "
                  "game.players[1].surface.create_entity({name = 'big-rock', position = {p.x + 5, p.y + 5}}) end").strip())
         for _ in range(3):
             rcon.cmd("/sc game.force_crc()")

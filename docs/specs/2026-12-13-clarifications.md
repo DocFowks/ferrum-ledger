@@ -1,6 +1,6 @@
 # Clarifications à trancher avant la spec (2026-12-13)
 
-Statut : **en attente de validation de Fowks**. Recommandation = ★. Tous les nombres iront dans `prototypes/config/*.lua`.
+Statut : **validé par Fowks le 2026-12-13 (tout ★)**. Recommandation = ★. Tous les nombres iront dans `prototypes/config/*.lua`.
 
 ## 1. Nom et univers
 
