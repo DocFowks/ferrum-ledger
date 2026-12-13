@@ -27,6 +27,17 @@ return {
     source = { type = "constant-combinator", name = "constant-combinator" },
     icon = "__base__/graphics/icons/constant-combinator.png", tint = AMBER,
   },
-  order = { "core", "line", "rack", "desk" }, -- item-subgroup order
+  importer = {
+    name = P .. "importer", size = 1, health = 150,
+    source = { type = "container", name = "iron-chest" },
+    icon = "__base__/graphics/icons/iron-chest.png", tint = { r = 0.45, g = 0.9, b = 0.5, a = 1 },
+  },
+  exporter = {
+    name = P .. "exporter", size = 1, health = 150,
+    source = { type = "container", name = "iron-chest" },
+    icon = "__base__/graphics/icons/iron-chest.png", tint = { r = 1.0, g = 0.45, b = 0.35, a = 1 },
+  },
+  io_kinds = { importer = true, exporter = true },
+  order = { "core", "line", "rack", "desk", "importer", "exporter" }, -- item-subgroup order
   subgroup = P .. "ledger",
 }

@@ -141,6 +141,8 @@ Les noms de techno n'ont pas de suffixe numérique (Factorio le lirait comme un 
 
 ## 9. Importeur et exportateur (M3)
 
+> Réalisé (2026-12-13) : les blocs ne pivotent pas. La cible est l'entité voisine qui a un inventaire, sur le côté choisi (N, E, S, O), avec un bouton « Cible suivante ». Une flèche ambre (`orientation_target`) montre la cible. Le panneau de réglage n'est pas relatif : il s'ouvre au clic, comme le pupitre. Exportateur : une quantité vide signifie « pousser ».
+
 Chaque bloc est orienté vers une entité voisine qui a un inventaire. Il porte un filtre de 5 objets maximum, réglé dans une interface relative.
 - **Importeur** : il aspire vers le réseau les objets filtrés. Sans filtre, il aspire tout ce qui est accepté.
 - **Exportateur** : il maintient dans la cible une quantité par objet filtré.

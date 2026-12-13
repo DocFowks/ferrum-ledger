@@ -11,6 +11,9 @@ local Log = require("scripts.core.log")
 
 local Registry = {}
 
+--- Set by scripts/net/io.lua's owner (control.lua) to avoid a require cycle: called after an io block is added / removed.
+Registry.hooks = { io_added = nil, io_removed = nil }
+
 local KIND_BY_NAME = {}
 for _, key in ipairs(bcfg.order) do KIND_BY_NAME[bcfg[key].name] = key end
 Registry.KIND_BY_NAME = KIND_BY_NAME
@@ -169,11 +172,12 @@ function Registry.block_of(entity)
   return entity and entity.valid and entity.unit_number and G().blocks[entity.unit_number] or nil
 end
 
-function Registry.add_entity(entity)
+function Registry.add_entity(entity, keep)
   local kind = KIND_BY_NAME[entity.name]
   if not kind or not entity.unit_number or G().blocks[entity.unit_number] then return end
   local block = { id = entity.unit_number, surface = entity.surface.index, kind = kind, entity = entity,
     tiles = Graph.tiles_from_box(entity.bounding_box) }
+  for k, v in pairs(keep or {}) do block[k] = v end -- settings kept across a resync, before the io hook runs
   local r = Graph.add(G(), block)
   local near = Graph.neighbours(G(), block.id)
   near[#near + 1] = block.id
@@ -183,6 +187,8 @@ function Registry.add_entity(entity)
     Registry.scan_rack(block) -- rebuilds when it holds cartridges
   end
   Registry.rebuild(r.net)
+  if bcfg.io_kinds[kind] and Registry.hooks.io_added then Registry.hooks.io_added(block) end
+  return block
 end
 
 --- Removes a block. `loot` (on_entity_died) receives nothing: a dying rack's cartridges are spilled with their tags.
@@ -204,15 +210,31 @@ function Registry.remove_entity(entity, died)
   local r = Graph.remove(G(), block.id)
   shape_lines(near)
   for _, nid in ipairs(r.parts) do Registry.rebuild(nid) end
+  if bcfg.io_kinds[block.kind] then
+    if block.arrow and block.arrow.valid then block.arrow.destroy() end
+    if Registry.hooks.io_removed then Registry.hooks.io_removed(block) end
+  end
 end
 
 --- Rebuilds the whole graph from the world (mod added to a save, migrations). Cartridge records are kept.
+--- Per-block settings kept across a resync (keyed by unit number).
+local KEEP = { "filters", "side" }
+
 function Registry.resync()
+  local old = storage.graph and storage.graph.blocks or {}
+  for _, b in pairs(old) do
+    if b.arrow and b.arrow.valid then b.arrow.destroy() end
+  end
   storage.graph = Graph.new()
   local n = 0
   for _, surface in pairs(game.surfaces) do
     for _, e in ipairs(surface.find_entities_filtered({ name = Registry.NAMES })) do
-      Registry.add_entity(e)
+      local prev, keep = old[e.unit_number], nil
+      if prev then
+        keep = {}
+        for _, k in ipairs(KEEP) do keep[k] = prev[k] end
+      end
+      Registry.add_entity(e, keep)
       n = n + 1
     end
   end

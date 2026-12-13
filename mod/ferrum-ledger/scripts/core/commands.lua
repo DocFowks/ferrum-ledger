@@ -3,6 +3,8 @@
 local ID = require("prototypes.config.identity")
 local Registry = require("scripts.net.registry")
 local Desk = require("scripts.gui.desk")
+local Io = require("scripts.net.io")
+local IoPanel = require("scripts.gui.io_panel")
 local Ledger = require("scripts.logic.ledger")
 local ccfg = require("prototypes.config.cartridges")
 local GUI_ROOT = require("prototypes.config.gui").root
@@ -86,6 +88,22 @@ local SUBS = {
     Desk.refresh(player)
     out(e, { group = p.desk.group or "all", groups = p.desk.group_list })
   end,
+  -- io <unit> filter <slot> <item|none> [amount] | io <unit> next | io <unit> json | io <unit> open <player>
+  io = function(e, a)
+    local block = storage.graph.blocks[tonumber(a[1])]
+    if not (block and block.filters) then return out(e, { error = "not an importer / exporter" }) end
+    local sub = a[2]
+    if sub == "filter" then
+      IoPanel.set_filter(block, tonumber(a[3]), a[4] ~= "none" and a[4] or nil, tonumber(a[5]))
+    elseif sub == "next" then
+      Io.retarget(block, true)
+    elseif sub == "open" then
+      IoPanel.open(game.get_player(tonumber(a[3])), block)
+    end
+    local t = block.target and block.target.valid and block.target
+    out(e, { kind = block.kind, side = block.side, target = t and t.name or nil, filters = block.filters,
+      moved = block.moved or 0, arrow = block.arrow and block.arrow.valid or false })
+  end,
   -- translations <player>: what the terminal knows (debug)
   translations = function(e, a)
     local t = storage.translations[tonumber(a[1])]
@@ -123,7 +141,7 @@ function Commands.run(e)
   local args = {}
   for w in string.gmatch(e.parameter or "", "%S+") do args[#args + 1] = w end
   local sub = SUBS[table.remove(args, 1) or ""]
-  if not sub then return out(e, { error = "subcommands: nets carts scan power resync put take withdraw deposit deposit-inventory group translations open search" }) end
+  if not sub then return out(e, { error = "subcommands: nets carts scan power resync put take withdraw deposit deposit-inventory group translations io open search" }) end
   sub(e, args)
 end
 

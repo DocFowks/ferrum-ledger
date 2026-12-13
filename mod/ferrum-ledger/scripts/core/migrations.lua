@@ -21,4 +21,13 @@ return {
   function(st)
     st.translations = st.translations or {}
   end,
+
+  -- v4: importers / exporters (M3). io = {list = {block ids, sorted}, cursor}; the block carries
+  -- filters = {[slot] = {name, amount?}}, side (1..4), target (entity), arrow (render object).
+  function(st)
+    st.io = st.io or { list = {}, cursor = 0 }
+    for _, b in pairs(st.graph.blocks) do
+      if b.kind == "importer" or b.kind == "exporter" then b.filters = b.filters or {} end
+    end
+  end,
 }

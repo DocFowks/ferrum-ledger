@@ -61,6 +61,14 @@ data:extend({
     type = "simple-entity-with-owner",
     picture = Retint.copy(src(cfg.desk).sprites.north, cfg.desk.tint),
   }),
+  common(cfg.importer, {
+    type = "simple-entity-with-owner",
+    picture = Retint.copy(src(cfg.importer).picture, cfg.importer.tint),
+  }),
+  common(cfg.exporter, {
+    type = "simple-entity-with-owner",
+    picture = Retint.copy(src(cfg.exporter).picture, cfg.exporter.tint),
+  }),
 })
 
 data:extend({ { type = "item-subgroup", name = cfg.subgroup, group = "logistics", order = "b-ldg" } })

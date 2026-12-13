@@ -11,7 +11,7 @@ return {
     unlocks = { P .. "core", P .. "line", P .. "rack", P .. "desk", P .. "cartridge-t1" } },
   { name = P .. "ledger-flow", icon = "__base__/graphics/technology/logistics-2.png", count = 300, time = 30,
     ingredients = RG, prerequisites = { P .. "ledger-networks", "logistics-2" },
-    unlocks = { P .. "cartridge-t2" } },  -- importer / exporter join in M3
+    unlocks = { P .. "importer", P .. "exporter", P .. "cartridge-t2" } },
   { name = P .. "dense-cartridges", icon = "__base__/graphics/technology/processing-unit.png", count = 300, time = 30,
     ingredients = RGB, prerequisites = { P .. "ledger-flow", "chemical-science-pack" },
     unlocks = { P .. "cartridge-t3" } },

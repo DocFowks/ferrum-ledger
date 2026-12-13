@@ -8,7 +8,9 @@ Scenarios:
   m1        network life cycle: build, cartridges, accounting, split, rack death, power, conflict, reload
   m1-client terminal with a real player (windowed client): deposit, withdraw, search, offline, screenshots
   m2-client French client: translated search, group filter, deposit inventory, rack panel, line shapes
-  all       smoke, existing, m1 (the scenarios that need no window)
+  m3        importer / exporter: pull, filters, keep amount, push, offline, retarget, resync
+  m3-client exporter panel and arrows (windowed client)
+  all       smoke, existing, m1, m3 (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
 Everything runs in the isolated .dev/ profile (see factorio_check.py). One test Factorio at a time.
@@ -665,6 +667,146 @@ def scenario_m2_client(exe, cfg, seed) -> bool:
     return all(checks.values())
 
 
+M3_LAYOUT = """
+local s = game.surfaces[1]
+local function put(name, x, y) return s.create_entity({name = name, position = {x, y}, force = 'player', raise_built = true}) end
+local imp = put('ldg-importer', 8.5, 0.5)
+local ic = put('steel-chest', 9.5, 0.5)
+local exp = put('ldg-exporter', 7.5, 1.5)
+local ec = put('steel-chest', 7.5, 2.5)
+rcon.print(imp.unit_number .. ' ' .. exp.unit_number)
+"""
+
+
+def chest_count(rcon: Rcon, x: float, y: float, item: str) -> int:
+    return int(lua(rcon, f"rcon.print(game.surfaces[1].find_entity('steel-chest', {{{x}, {y}}}).get_item_count('{item}'))").strip())
+
+
+def m3_setup(rcon: Rcon) -> tuple[int, str, str]:
+    print("  ", lua(rcon, M1_LAYOUT))
+    imp, exp = lua(rcon, M3_LAYOUT).strip().split()
+    lua(rcon, "local r = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}) "
+              "r.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t2', count = 1})")
+    rcon.cmd(DEV_CMD + "scan")
+    time.sleep(2)
+    rcon.cmd(DEV_CMD + "power")
+    net = nets(rcon)[0]["id"]
+    rcon.cmd(DEV_CMD + f"put {net} copper-plate 1000")
+    return net, imp, exp
+
+
+def scenario_m3(exe, cfg, seed) -> bool:
+    """Importer / exporter on a headless server: pull all / filtered, refused stacks stay, keep an amount, push,
+    nothing moves offline, retarget, settings survive a resync."""
+    print("== m3 (importer / exporter)")
+    save = create_save(exe, cfg, "m3", seed + 51)
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    with Server(exe, cfg, save, "m3") as rcon:
+        for _ in range(2):
+            rcon.cmd("/sc rcon.print('ack')")
+        net, imp, exp = m3_setup(rcon)
+        j = rjson(rcon, DEV_CMD + f"io {imp} json")
+        check("importer finds the chest and draws an arrow", j.get("target") == "steel-chest" and j.get("arrow") and j.get("side") == 2, str(j))
+        check("one network with the io blocks", len(nets(rcon)) == 1 and nets(rcon)[0]["size"] == 9)
+
+        lua(rcon, "local c = game.surfaces[1].find_entity('steel-chest', {9.5, 0.5}) "
+                  "c.insert({name = 'iron-plate', count = 500}) c.insert({name = 'coal', count = 50}) "
+                  "c.insert({name = 'iron-chest', count = 1, health = 0.5})")
+        time.sleep(8)
+        items = nets(rcon)[0]["items"]
+        left = (chest_count(rcon, 9.5, 0.5, "iron-plate"), chest_count(rcon, 9.5, 0.5, "coal"), chest_count(rcon, 9.5, 0.5, "iron-chest"))
+        check("importer pulls everything accepted", items.get("iron-plate") == 500 and items.get("coal") == 50 and left == (0, 0, 1),
+              f"net={items} chest={left}")
+
+        rcon.cmd(DEV_CMD + f"io {imp} filter 1 iron-plate")
+        lua(rcon, "local c = game.surfaces[1].find_entity('steel-chest', {9.5, 0.5}) "
+                  "c.insert({name = 'iron-plate', count = 30}) c.insert({name = 'coal', count = 30})")
+        time.sleep(3)
+        left = (chest_count(rcon, 9.5, 0.5, "iron-plate"), chest_count(rcon, 9.5, 0.5, "coal"))
+        check("filtered importer leaves other items", left == (0, 30), str(left))
+
+        rcon.cmd(DEV_CMD + f"io {exp} filter 1 copper-plate 200")
+        time.sleep(4)
+        cu = chest_count(rcon, 7.5, 2.5, "copper-plate")
+        check("exporter keeps the amount", cu == 200 and nets(rcon)[0]["items"].get("copper-plate") == 800, f"chest={cu}")
+        rcon.cmd(DEV_CMD + f"io {exp} filter 2 iron-plate")
+        time.sleep(3)
+        fe = chest_count(rcon, 7.5, 2.5, "iron-plate")
+        check("exporter without amount pushes", fe > 0 and chest_count(rcon, 7.5, 2.5, "copper-plate") == 200, f"iron={fe}")
+        rcon.cmd(DEV_CMD + f"io {exp} filter 2 none")
+
+        lua(rcon, "game.surfaces[1].find_entity('electric-energy-interface', {-3, -3}).destroy()")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        lua(rcon, "game.surfaces[1].find_entity('steel-chest', {7.5, 2.5}).remove_item({name = 'copper-plate', count = 50})")
+        time.sleep(3)
+        cu = chest_count(rcon, 7.5, 2.5, "copper-plate")
+        check("offline: nothing moves", nets(rcon)[0]["state"] == "unpowered" and cu == 150, f"chest={cu}")
+        lua(rcon, "game.surfaces[1].create_entity({name = 'electric-energy-interface', position = {-3, -3}, force = 'player'})")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        time.sleep(3)
+        check("back online refills", chest_count(rcon, 7.5, 2.5, "copper-plate") == 200)
+
+        lua(rcon, "game.surfaces[1].create_entity({name = 'steel-chest', position = {8.5, -0.5}, force = 'player'})")
+        j = rjson(rcon, DEV_CMD + f"io {imp} next")
+        check("next target switches side", j.get("side") == 1 and j.get("target") == "steel-chest", str(j))
+        j = rjson(rcon, DEV_CMD + f"io {imp} next")
+        check("next target cycles back", j.get("side") == 2, str(j))
+
+        rcon.cmd(DEV_CMD + "resync")
+        ji, je = rjson(rcon, DEV_CMD + f"io {imp} json"), rjson(rcon, DEV_CMD + f"io {exp} json")
+        check("settings survive a resync", ji["filters"].get("1", {}).get("name") == "iron-plate" if isinstance(ji["filters"], dict)
+              else ji["filters"][0]["name"] == "iron-plate", str(ji["filters"]))
+        check("exporter amount survives", json.dumps(je["filters"]).count("200") == 1 and je.get("arrow"), str(je))
+    return all(checks.values())
+
+
+def scenario_m3_client(exe, cfg, seed) -> bool:
+    """Windowed client: exporter settings panel and the target arrows; multiplayer sync check."""
+    print("== m3-client (io panel, arrows)")
+    save = create_save(exe, cfg, "m3-client", seed + 61)
+    shots_dir = DEV / "client-write-data" / "script-output"
+    shots = ["ldg-m3-panel.png", "ldg-m3-arrows.png"]
+    for name in shots:
+        if (shots_dir / name).exists():
+            (shots_dir / name).unlink()
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    def body(rcon):
+        net, imp, exp = m3_setup(rcon)
+        lua(rcon, "game.players[1].teleport({7.5, 4})")
+        rcon.cmd(DEV_CMD + f"io {exp} filter 1 copper-plate 200")
+        rcon.cmd(DEV_CMD + f"io {exp} filter 3 iron-gear-wheel")
+        rjson(rcon, DEV_CMD + f"io {exp} open 1")
+        time.sleep(2)
+        panel = lua(rcon, "local f = game.players[1].gui.screen.ldg_io rcon.print(f and 1 or 0)").strip()
+        check("exporter panel opens", panel == "1")
+        rcon.cmd("/sc local p = game.players[1] game.take_screenshot({player = p, by_player = p, path = 'ldg-m3-panel.png', "
+                 "position = {6, 1}, resolution = {1280, 720}, zoom = 1.4, show_gui = true})")
+        time.sleep(3)
+        check("exporter filled its chest", chest_count(rcon, 7.5, 2.5, "copper-plate") == 200)
+        lua(rcon, "game.players[1].opened = nil")
+        time.sleep(1)
+        rcon.cmd("/sc local p = game.players[1] game.take_screenshot({player = p, by_player = p, path = 'ldg-m3-arrows.png', "
+                 "position = {7, 1}, resolution = {1280, 720}, zoom = 2.5, show_gui = false})")
+        time.sleep(3)
+
+    client_session(exe, cfg, save, "m3-client", body, locale="fr")
+    got = [n for n in shots if (shots_dir / n).exists()]
+    check("screenshots", len(got) == len(shots), str(got))
+    return all(checks.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
@@ -679,8 +821,8 @@ def main() -> int:
     global MODS
     MODS = freeze_mods()
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client}
-    headless = ["smoke", "existing", "m1"]
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client}
+    headless = ["smoke", "existing", "m1", "m3"]
     names = headless if args.scenario == "all" else args.scenario.split(",")
     unknown = [n for n in names if n not in runs]
     if unknown:

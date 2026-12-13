@@ -6,6 +6,7 @@ local Ledger = require("scripts.logic.ledger")
 local bcfg = require("prototypes.config.blocks")
 local ccfg = require("prototypes.config.cartridges")
 local Shapes = require("prototypes.config.line_shapes")
+local IO = require("scripts.logic.io")
 
 local Selftest = {}
 
@@ -38,6 +39,9 @@ function Selftest.run(st)
   check(carts[2].items["iron-plate"] == 5 and net.used == cap + 5, "ledger spill")
 
   check(Shapes.variation(true, false, true, false) == 6, "line shapes")
+  check(type(st.io) == "table" and type(st.io.list) == "table", "storage.io")
+  local plan = IO.export_plan({ { name = "a", amount = 10 } }, { a = 4 }, { a = 100 }, 120)
+  check(#plan == 1 and plan[1].count == 6, "io export plan")
   if prototypes then
     local line = prototypes.entity[bcfg.line.name]
     check(line and line.type == "simple-entity-with-owner", "line prototype")
