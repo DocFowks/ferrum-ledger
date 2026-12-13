@@ -15,7 +15,7 @@ Un **bloc** est une entité du réseau. Deux blocs sont **reliés** si une tuile
 |---|---|---|---|
 | Ledger Core | `ldg-core` (`electric-energy-interface`) | 2×2 | cœur, consomme l'énergie |
 | Ledger Line | `ldg-line` (`simple-entity-with-owner`) | 1×1 | câble |
-| Cartridge Rack | `ldg-rack` (`container`, 8 emplacements) | 2×2 | accueille les cartouches |
+| Cartridge Rack | `ldg-rack` (`container`, 8 emplacements) | 1×1 (taille du coffre vanilla repris en attendant l’art) | accueille les cartouches |
 | Ledger Desk | `ldg-desk` (`simple-entity-with-owner`) | 1×1 | terminal |
 | Importer / Exporter (M3) | `ldg-importer`, `ldg-exporter` | 1×1 | orientés vers une entité voisine |
 

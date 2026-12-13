@@ -6,6 +6,7 @@ Scenarios:
   capture   dedicated server + windowed client: multiplayer sync check and a screenshot
   mp-probe  self-test of the sync check: a deliberate desync must be caught
   m1        network life cycle: build, cartridges, accounting, split, rack death, power, conflict, reload
+  m1-client terminal with a real player (windowed client): deposit, withdraw, search, offline, screenshots
   all       smoke, existing, m1 (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
@@ -487,6 +488,93 @@ def scenario_m1(exe, cfg, seed) -> bool:
     return all(checks.values())
 
 
+def scenario_m1_client(exe, cfg, seed) -> bool:
+    """Real player on a dedicated server (windowed client): open the desk, deposit the held stack, refused stacks,
+    withdraw modes, search, offline read-only; screenshots of the terminal; multiplayer sync check around it."""
+    print("== m1-client (terminal, windowed client)")
+    save = create_save(exe, cfg, "m1-client", seed + 31)
+    shots_dir = DEV / "client-write-data" / "script-output"
+    shots = ["ldg-m1-desk.png", "ldg-m1-search.png", "ldg-m1-world.png", "ldg-m1-offline.png"]
+    for name in shots:
+        if (shots_dir / name).exists():
+            (shots_dir / name).unlink()
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    def shot(rcon, name, gui=True):
+        rcon.cmd("/sc local p = game.players[1] game.take_screenshot({player = p, by_player = p, path = '" + name + "', "
+                 "position = {4, 1}, resolution = {1280, 720}, zoom = 1.4, show_gui = " + ("true" if gui else "false") + "})")
+        time.sleep(3)
+
+    def body(rcon):
+        print("  ", lua(rcon, M1_LAYOUT))
+        lua(rcon, "local p = game.players[1] p.teleport({7.5, 3}) p.clear_items_inside() "
+                  "local r = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}) "
+                  "r.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t2', count = 1})")
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        net = nets(rcon)[0]["id"]
+        for name, count in (("iron-plate", 2400), ("copper-plate", 1800), ("iron-gear-wheel", 600),
+                            ("electronic-circuit", 900), ("transport-belt", 400), ("inserter", 150), ("steel-plate", 300)):
+            rcon.cmd(DEV_CMD + f"put {net} {name} {count}")
+        desk = lua(rcon, "rcon.print(game.surfaces[1].find_entity('ldg-desk', {7.5, 0.5}).unit_number)").strip()
+        opened = rjson(rcon, DEV_CMD + f"open 1 {desk}")
+        gui = lua(rcon, "local f = game.players[1].gui.screen.ldg_desk rcon.print(f and #f.children or 0)").strip()
+        check("desk opens a terminal", opened.get("opened") and gui not in ("", "0"), f"{opened} children={gui}")
+        time.sleep(1)
+        shot(rcon, shots[0])
+
+        lua(rcon, "game.players[1].cursor_stack.set_stack({name = 'stone-brick', count = 80})")
+        r = rjson(rcon, DEV_CMD + "deposit 1")
+        held = lua(rcon, "rcon.print(game.players[1].cursor_stack.valid_for_read and 1 or 0)").strip()
+        check("deposit held stack", r.get("moved") == 80 and held == "0", f"{r} cursor={held}")
+        lua(rcon, "game.players[1].cursor_stack.set_stack({name = 'iron-chest', count = 1, health = 0.4})")
+        r = rjson(rcon, DEV_CMD + "deposit 1")
+        check("damaged stack refused and kept", r.get("reason") == "damaged"
+              and lua(rcon, "rcon.print(game.players[1].cursor_stack.count)").strip() == "1", str(r))
+        lua(rcon, "game.players[1].cursor_stack.clear()")
+
+        expected = {"stack": 100, "half": 50, "one": 1}
+        for mode, n in expected.items():
+            r = rjson(rcon, DEV_CMD + f"withdraw 1 iron-plate {mode}")
+            check(f"withdraw {mode}", r.get("moved") == n, str(r))
+        inv = lua(rcon, "rcon.print(game.players[1].get_item_count('iron-plate'))").strip()
+        left = nets(rcon)[0]["items"].get("iron-plate")
+        check("player got what the network lost", inv == "151" and left == 2400 - 151, f"inv={inv} net={left}")
+        r = rjson(rcon, DEV_CMD + "withdraw 1 steel-plate all")
+        check("withdraw all", r.get("moved") == 300 and "steel-plate" not in nets(rcon)[0]["items"], str(r))
+
+        rjson(rcon, DEV_CMD + "search 1 plate")
+        buttons = lua(rcon, "local f = game.players[1].gui.screen.ldg_desk local n = 0 "
+                            "local function walk(e) if e.type == 'sprite-button' and e.tags and e.tags.item then n = n + 1 end "
+                            "for _, c in pairs(e.children) do walk(c) end end walk(f) rcon.print(n)").strip()
+        check("search narrows the grid", buttons == "2", f"buttons={buttons}")  # iron-plate, copper-plate
+        shot(rcon, shots[1])
+        rjson(rcon, DEV_CMD + "search 1")
+        lua(rcon, "game.players[1].opened = nil")
+        time.sleep(1)
+        shot(rcon, shots[2], gui=False)
+
+        lua(rcon, "game.surfaces[1].find_entity('electric-energy-interface', {-3, -3}).destroy()")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        rjson(rcon, DEV_CMD + f"open 1 {desk}")
+        r = rjson(rcon, DEV_CMD + "withdraw 1 iron-plate stack")
+        check("offline is read only", r.get("reason") == "offline", str(r))
+        time.sleep(1)
+        shot(rcon, shots[3])
+
+    client_session(exe, cfg, save, "m1-client", body)
+    got = [n for n in shots if (shots_dir / n).exists()]
+    check("screenshots", len(got) == len(shots), str(got))
+    print(f"  screenshots in {shots_dir}")
+    return all(checks.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
@@ -501,7 +589,7 @@ def main() -> int:
     global MODS
     MODS = freeze_mods()
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe, "m1": scenario_m1}
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client}
     headless = ["smoke", "existing", "m1"]
     names = headless if args.scenario == "all" else args.scenario.split(",")
     unknown = [n for n in names if n not in runs]
