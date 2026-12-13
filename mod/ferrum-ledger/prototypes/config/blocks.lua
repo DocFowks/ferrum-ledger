@@ -14,7 +14,7 @@ return {
   },
   line = {
     name = P .. "line", size = 1, health = 60,
-    source = { type = "wall", name = "stone-wall" },
+    -- pictures: prototypes/config/line_shapes.lua (one variation per neighbour combination)
     icon = "__base__/graphics/icons/copper-cable.png", tint = AMBER,
   },
   rack = {

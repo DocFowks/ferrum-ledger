@@ -15,4 +15,10 @@ return {
     st.next_cartridge = st.next_cartridge or 1
     st.rack_cursor = st.rack_cursor or 0 -- round-robin position of the rack scan
   end,
+
+  -- v3: terminal translations (M2). translations[player_index] = {known = {[item] = text}, pending = {[item] = true},
+  -- ids = {[request id] = item}}.
+  function(st)
+    st.translations = st.translations or {}
+  end,
 }

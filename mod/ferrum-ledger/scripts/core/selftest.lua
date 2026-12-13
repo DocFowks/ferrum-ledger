@@ -5,6 +5,7 @@ local Graph = require("scripts.logic.graph")
 local Ledger = require("scripts.logic.ledger")
 local bcfg = require("prototypes.config.blocks")
 local ccfg = require("prototypes.config.cartridges")
+local Shapes = require("prototypes.config.line_shapes")
 
 local Selftest = {}
 
@@ -35,6 +36,12 @@ function Selftest.run(st)
   local cap = ccfg.by_key.t1.items
   check(Ledger.insert(net, carts, ccfg.by_key, "iron-plate", cap + 5) == cap + 5, "ledger insert")
   check(carts[2].items["iron-plate"] == 5 and net.used == cap + 5, "ledger spill")
+
+  check(Shapes.variation(true, false, true, false) == 6, "line shapes")
+  if prototypes then
+    local line = prototypes.entity[bcfg.line.name]
+    check(line and line.type == "simple-entity-with-owner", "line prototype")
+  end
 
   if #failures > 0 then return false, table.concat(failures, "; ") end
   return true, checks .. " checks"

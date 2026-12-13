@@ -6,6 +6,7 @@ local Power = require("scripts.logic.power")
 local bcfg = require("prototypes.config.blocks")
 local ccfg = require("prototypes.config.cartridges")
 local ncfg = require("prototypes.config.network")
+local Shapes = require("prototypes.config.line_shapes")
 local Log = require("scripts.core.log")
 
 local Registry = {}
@@ -149,6 +150,21 @@ function Registry.scan_tick()
   end
 end
 
+--- Sets a line's picture from the blocks around it.
+local function shape_line(block)
+  if block.kind ~= "line" or not (block.entity and block.entity.valid) then return end
+  local x, y, s = block.tiles[1][1], block.tiles[1][2], block.surface
+  local at = function(dx, dy) return Graph.block_at(G(), s, x + dx, y + dy) ~= nil end
+  block.entity.graphics_variation = Shapes.variation(at(0, -1), at(1, 0), at(0, 1), at(-1, 0))
+end
+
+local function shape_lines(ids)
+  for _, id in ipairs(ids) do
+    local b = G().blocks[id]
+    if b then shape_line(b) end
+  end
+end
+
 function Registry.block_of(entity)
   return entity and entity.valid and entity.unit_number and G().blocks[entity.unit_number] or nil
 end
@@ -159,6 +175,9 @@ function Registry.add_entity(entity)
   local block = { id = entity.unit_number, surface = entity.surface.index, kind = kind, entity = entity,
     tiles = Graph.tiles_from_box(entity.bounding_box) }
   local r = Graph.add(G(), block)
+  local near = Graph.neighbours(G(), block.id)
+  near[#near + 1] = block.id
+  shape_lines(near)
   if kind == "rack" then
     block.carts = {}
     Registry.scan_rack(block) -- rebuilds when it holds cartridges
@@ -181,7 +200,9 @@ function Registry.remove_entity(entity, died)
       end
     end
   end
+  local near = Graph.neighbours(G(), block.id)
   local r = Graph.remove(G(), block.id)
+  shape_lines(near)
   for _, nid in ipairs(r.parts) do Registry.rebuild(nid) end
 end
 

@@ -34,3 +34,19 @@ end)
 T.it("limits the result size", function()
   T.eq(#View.list(ITEMS, { limit = 2 }), 2)
 end)
+
+T.it("filters by item group", function()
+  local groups = { ["iron-plate"] = "intermediate", ["copper-plate"] = "intermediate", ["iron-gear-wheel"] = "parts" }
+  T.same(names(View.list(ITEMS, { group = "intermediate", groups = groups })), { "copper-plate", "iron-plate" })
+  T.eq(#View.list(ITEMS, { group = nil, groups = groups }), 3)
+end)
+
+T.it("lists the groups present, sorted", function()
+  local groups = { ["iron-plate"] = "b", ["copper-plate"] = "a", ["iron-gear-wheel"] = "b" }
+  T.same(View.groups(ITEMS, groups), { "a", "b" })
+end)
+
+T.it("missing translations: only names with no text and no request in flight", function()
+  local known, pending = { ["iron-plate"] = "Plaque" }, { ["copper-plate"] = true }
+  T.same(View.untranslated(ITEMS, known, pending), { "iron-gear-wheel" })
+end)

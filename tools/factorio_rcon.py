@@ -7,6 +7,7 @@ Scenarios:
   mp-probe  self-test of the sync check: a deliberate desync must be caught
   m1        network life cycle: build, cartridges, accounting, split, rack death, power, conflict, reload
   m1-client terminal with a real player (windowed client): deposit, withdraw, search, offline, screenshots
+  m2-client French client: translated search, group filter, deposit inventory, rack panel, line shapes
   all       smoke, existing, m1 (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
@@ -575,6 +576,95 @@ def scenario_m1_client(exe, cfg, seed) -> bool:
     return all(checks.values())
 
 
+def button_count(rcon: Rcon) -> str:
+    return lua(rcon, "local f = game.players[1].gui.screen.ldg_desk local n = 0 "
+                     "local function walk(e) if e.type == 'sprite-button' and e.tags and e.tags.item then n = n + 1 end "
+                     "for _, c in pairs(e.children) do walk(c) end end if f then walk(f) end rcon.print(n)").strip()
+
+
+def scenario_m2_client(exe, cfg, seed) -> bool:
+    """French client: translated search, item-group filter, deposit inventory (filtered slot kept), rack side panel,
+    line shapes; screenshots; multiplayer sync check."""
+    print("== m2-client (translated search, filter, rack panel, line shapes)")
+    save = create_save(exe, cfg, "m2-client", seed + 41)
+    shots_dir = DEV / "client-write-data" / "script-output"
+    shots = ["ldg-m2-search-fr.png", "ldg-m2-group.png", "ldg-m2-rack.png", "ldg-m2-lines.png"]
+    for name in shots:
+        if (shots_dir / name).exists():
+            (shots_dir / name).unlink()
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    def shot(rcon, name, gui=True, pos="{4, 0}", zoom="1.4"):
+        rcon.cmd("/sc local p = game.players[1] game.take_screenshot({player = p, by_player = p, path = '" + name + "', "
+                 "position = " + pos + ", resolution = {1280, 720}, zoom = " + zoom + ", show_gui = " + ("true" if gui else "false") + "})")
+        time.sleep(3)
+
+    def body(rcon):
+        print("  ", lua(rcon, M1_LAYOUT))
+        lua(rcon, "local s = game.surfaces[1] "
+                  "for _, p in pairs({{4, -1}, {4, -2}, {5, -2}, {6, -2}, {6, -3}, {4, 1}, {4, 2}, {3, 2}, {10, 3}, {11, 3}, {11, 4}}) do "
+                  "s.create_entity({name = 'ldg-line', position = {p[1] + 0.5, p[2] + 0.5}, force = 'player', raise_built = true}) end")
+        variations = lua(rcon, "local out = {} for _, e in pairs(game.surfaces[1].find_entities_filtered({name = 'ldg-line'})) do "
+                               "out[#out + 1] = math.floor(e.position.x) .. ',' .. math.floor(e.position.y) .. '=' .. e.graphics_variation end "
+                               "table.sort(out) rcon.print(table.concat(out, ' '))").strip()
+        var = dict(kv.split("=") for kv in variations.split())
+        # N=1 E=2 S=4 W=8, variation = mask + 1
+        check("line shapes", var.get("4,0") == "16" and var.get("4,-1") == "6" and var.get("6,-3") == "5"
+              and var.get("2,0") == "11" and var.get("10,3") == "3", variations)
+        lua(rcon, "local p = game.players[1] p.teleport({7.5, 3}) p.clear_items_inside() "
+                  "local r = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}) "
+                  "r.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t2', count = 1})")
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        net = nets(rcon)[0]["id"]
+        for name, count in (("iron-plate", 2400), ("copper-plate", 1800), ("steel-plate", 300), ("iron-gear-wheel", 600),
+                            ("electronic-circuit", 900), ("transport-belt", 400), ("inserter", 150)):
+            rcon.cmd(DEV_CMD + f"put {net} {name} {count}")
+        desk = lua(rcon, "rcon.print(game.surfaces[1].find_entity('ldg-desk', {7.5, 0.5}).unit_number)").strip()
+        rjson(rcon, DEV_CMD + f"open 1 {desk}")
+        time.sleep(3)  # translations come back as events
+        rjson(rcon, DEV_CMD + "search 1 plaque")
+        known = rjson(rcon, DEV_CMD + "translations 1")["known"]
+        check("translations arrived (fr)", "plaque" in known.get("iron-plate", "").lower(), str(known.get("iron-plate")))
+        n = button_count(rcon)
+        check("search on translated names", n == "3", f"buttons={n}")  # fer, cuivre, acier
+        shot(rcon, shots[0])
+        rjson(rcon, DEV_CMD + "search 1")
+        g = rjson(rcon, DEV_CMD + "group 1 logistics")
+        n = button_count(rcon)
+        check("group filter", n == "2" and "logistics" in (g.get("groups") or []), f"buttons={n} {g}")  # belt, inserter
+        shot(rcon, shots[1])
+        rjson(rcon, DEV_CMD + "group 1 all")
+
+        lua(rcon, "local inv = game.players[1].get_main_inventory() inv.set_filter(1, 'coal') inv[1].set_stack({name = 'coal', count = 20}) "
+                  "inv.insert({name = 'iron-plate', count = 100}) inv.insert({name = 'stone-brick', count = 50}) "
+                  "inv.insert({name = 'iron-chest', count = 1, health = 0.5})")
+        r = rjson(rcon, DEV_CMD + "deposit-inventory 1")
+        left = lua(rcon, "local p = game.players[1] rcon.print(p.get_item_count('coal') .. ' ' .. p.get_item_count('iron-plate') "
+                         ".. ' ' .. p.get_item_count('stone-brick') .. ' ' .. p.get_item_count('iron-chest'))").strip()
+        check("deposit inventory keeps filtered and refused stacks", r.get("moved") == 150 and left == "20 0 0 1", f"{r} left={left}")
+        lua(rcon, "local inv = game.players[1].get_main_inventory() inv.set_filter(1, nil) inv.clear()")
+
+        lua(rcon, "local p = game.players[1] p.opened = nil p.opened = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5})")
+        time.sleep(1)
+        panel = lua(rcon, "local f = game.players[1].gui.relative.ldg_rack rcon.print(f and #f.children[1].children or 0)").strip()
+        check("rack panel lists the cartridges", panel == "3", f"children={panel}")  # state + 2 cartridges
+        shot(rcon, shots[2])
+        lua(rcon, "game.players[1].opened = nil")
+        time.sleep(1)
+        shot(rcon, shots[3], gui=False, pos="{6, 0}", zoom="2")
+
+    client_session(exe, cfg, save, "m2-client", body, locale="fr")
+    got = [n for n in shots if (shots_dir / n).exists()]
+    check("screenshots", len(got) == len(shots), str(got))
+    return all(checks.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
@@ -589,7 +679,7 @@ def main() -> int:
     global MODS
     MODS = freeze_mods()
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client}
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client}
     headless = ["smoke", "existing", "m1"]
     names = headless if args.scenario == "all" else args.scenario.split(",")
     unknown = [n for n in names if n not in runs]

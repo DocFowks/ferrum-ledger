@@ -33,6 +33,26 @@ function Actions.deposit_stack(net, stack)
   return n
 end
 
+--- Deposits every accepted stack of the player's main inventory (filtered slots are kept).
+--- Returns the item count moved and, when nothing moved, a reason.
+function Actions.deposit_inventory(player, net)
+  if net.state ~= "online" then return 0, "offline" end
+  local inv = player.get_main_inventory()
+  if not inv then return 0, "empty" end
+  local moved, why = 0, "empty"
+  for i = 1, #inv do
+    local stack = inv[i]
+    if stack.valid_for_read and not inv.get_filter(i) then
+      local n, reason = Actions.deposit_stack(net, stack)
+      moved = moved + n
+      if n == 0 and reason then why = reason end
+      if reason == "full" then break end
+    end
+  end
+  if moved > 0 then return moved end
+  return 0, why
+end
+
 --- Amount for a click mode: "stack" | "half" | "all" | "one".
 function Actions.amount(mode, stack_size, available)
   local n = mode == "one" and 1 or mode == "half" and math.ceil(stack_size / 2)

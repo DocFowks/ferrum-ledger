@@ -1,6 +1,14 @@
 -- Network blocks: core (electric energy interface), line (cable), rack (cartridge container), desk (terminal).
 local cfg = require("prototypes.config.blocks")
+local Shapes = require("prototypes.config.line_shapes")
 local Retint = require("prototypes.retint")
+
+local function line_pictures()
+  local sprites = data.raw[Shapes.source.type][Shapes.source.name].connection_sprites
+  local out = {}
+  for mask = 0, 15 do out[mask + 1] = Retint.copy(sprites[Shapes.keys[mask]][1], cfg.line.tint) end
+  return out
+end
 
 local function box(size)
   local h = size / 2 - 0.1
@@ -19,8 +27,8 @@ local function common(def, extra)
     collision_box = box(def.size),
     selection_box = { { -def.size / 2, -def.size / 2 }, { def.size / 2, def.size / 2 } },
     corpse = "small-remnants",
-    open_sound = src(cfg.rack).open_sound,
-    close_sound = src(cfg.rack).close_sound,
+    open_sound = data.raw[cfg.rack.source.type][cfg.rack.source.name].open_sound,
+    close_sound = data.raw[cfg.rack.source.type][cfg.rack.source.name].close_sound,
   }
   for k, v in pairs(extra) do proto[k] = v end
   return proto
@@ -40,7 +48,8 @@ data:extend({
   common(cfg.line, {
     type = "simple-entity-with-owner",
     render_layer = "floor-mechanics",
-    pictures = Retint.copy(src(cfg.line).pictures.single, cfg.line.tint),
+    pictures = line_pictures(),
+    random_variation_on_create = false,
   }),
   common(cfg.rack, {
     type = "container",
