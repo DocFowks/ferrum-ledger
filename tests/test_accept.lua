@@ -22,6 +22,10 @@ T.it("rejects stacks carrying data", function()
   T.eq(select(2, Accept.check(d({ has_data = true }), CFG)), "data")
 end)
 
+T.it("a damaged stack reports wear even if it also carries data", function()
+  T.eq(select(2, Accept.check(d({ health = 0.4, has_data = true }), CFG)), "damaged")
+end)
+
 T.it("rejects other qualities", function()
   T.eq(select(2, Accept.check(d({ quality = "rare" }), CFG)), "quality")
 end)
