@@ -1,0 +1,1 @@
+-- Data stage. Prototypes arrive with M1 (controller, cable, drive bay, terminal), after the spec is validated.

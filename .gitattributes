@@ -1,0 +1,12 @@
+* text=auto
+*.bat text eol=crlf
+*.lua text eol=lf
+*.cfg text eol=lf
+*.png binary
+*.jpg binary
+*.ogg binary
+*.zip binary
+# the mod ships byte-identical to the release zip (Factorio checksums mods in multiplayer): LF everywhere in it
+mod/** text=auto eol=lf
+mod/**/*.png binary
+mod/**/*.ogg binary

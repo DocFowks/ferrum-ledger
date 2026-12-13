@@ -1,0 +1,5 @@
+---------------------------------------------------------------------------------------------------
+Version: 0.0.1
+Date: 2026-12-13
+  Info:
+    - Project skeleton: event dispatcher, versioned storage, load-time selftest. No gameplay yet.

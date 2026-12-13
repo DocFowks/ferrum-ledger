@@ -1,0 +1,404 @@
+"""In-game checks against a real headless Factorio server driven over RCON (adapted from Brood Delve).
+
+Scenarios:
+  smoke     server on a fresh save with the mod: storage schema readable from the mod's Lua context
+  existing  save created WITHOUT the mod, then the mod is added (on_configuration_changed + selftest)
+  capture   dedicated server + windowed client: multiplayer sync check and a screenshot
+  mp-probe  self-test of the sync check: a deliberate desync must be caught
+  all       smoke, existing (the scenarios that need no window)
+
+Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
+Everything runs in the isolated .dev/ profile (see factorio_check.py). One test Factorio at a time.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import factorio_check as fc  # noqa: E402
+from project import MOD_NAME  # noqa: E402
+
+DEV = fc.DEV
+SAVES = DEV / "saves"
+MODS = DEV / "mods"  # replaced by a frozen copy in main(): the mod can be edited while a scenario runs
+MP_FAILS: list[str] = []  # multiplayer sync failures collected by client_session()
+MOD_LUA = f"/sc __{MOD_NAME}__ "  # /sc runs in the scenario's context: this prefix reads the mod's storage
+
+def freeze_mods() -> Path:
+    """Copies .dev/mods (symlinks followed) to .dev/run-mods: a server and a client started minutes apart
+    must see the same mod files, or the client is refused (mod checksum mismatch)."""
+    import shutil
+    dst = DEV / "run-mods"
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+    for entry in (DEV / "mods").iterdir():
+        if entry.is_dir():
+            shutil.copytree(entry, dst / entry.name, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        else:
+            shutil.copy2(entry, dst / entry.name)
+    return dst
+
+def sync_mod_list() -> None:
+    """Copies .dev/mods/mod-list.json (enabled flags) into the frozen mods folder, when there is one."""
+    if MODS and Path(MODS) != DEV / "mods":
+        import shutil
+        shutil.copy2(DEV / "mods" / "mod-list.json", Path(MODS) / "mod-list.json")
+
+
+# --- RCON ---------------------------------------------------------------------------
+class Rcon:
+    def __init__(self, port: int, password: str, timeout: float = 900):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+        self.sock.settimeout(timeout)
+        self.next_id = 1
+        if self._request(3, password) == -1:
+            raise RuntimeError("RCON authentication failed")
+
+    def _send(self, rid: int, kind: int, body: str) -> None:
+        data = body.encode("utf-8") + b"\x00\x00"
+        self.sock.sendall(struct.pack("<iii", len(data) + 8, rid, kind) + data)
+
+    def _recv_exact(self, n: int) -> bytes:
+        buf = b""
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("RCON closed")
+            buf += chunk
+        return buf
+
+    def _recv(self) -> tuple[int, int, str]:
+        size, = struct.unpack("<i", self._recv_exact(4))
+        payload = self._recv_exact(size)
+        rid, kind = struct.unpack("<ii", payload[:8])
+        return rid, kind, payload[8:-2].decode("utf-8", errors="replace")
+
+    def _request(self, kind: int, body: str) -> int:
+        rid = self.next_id
+        self.next_id += 1
+        self._send(rid, kind, body)
+        got, got_kind, _ = self._recv()
+        if got_kind == 0:  # some servers send an empty RESPONSE_VALUE before the auth response
+            got, got_kind, _ = self._recv()
+        return got
+
+    def cmd(self, text: str) -> str:
+        rid = self.next_id
+        self.next_id += 1
+        self._send(rid, 2, text)
+        _, _, body = self._recv()
+        return body.strip()
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+def free_port(kind=socket.SOCK_STREAM) -> int:
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Server:
+    """Headless server on a save; RCON ready on enter; /quit (then kill) on exit."""
+
+    def __init__(self, exe: Path, cfg: Path, save: Path, label: str):
+        self.exe, self.cfg, self.save, self.label = exe, cfg, save, label
+        self.password = secrets.token_hex(12)  # throwaway, never persisted
+        self.port = free_port()
+        self.game_port = free_port(socket.SOCK_DGRAM)
+        settings = DEV / "config" / "server-settings.json"
+        settings.write_text(json.dumps({
+            "name": f"{MOD_NAME}-test", "description": "", "max_players": 0,
+            "visibility": {"public": False, "lan": False},
+            "require_user_verification": False, "auto_pause": False, "autosave_interval": 0,
+        }), encoding="utf-8")
+        self.settings = settings
+
+    def __enter__(self) -> Rcon:
+        log = (DEV / f"server-{self.label}.log").open("w", encoding="utf-8")
+        self.proc = subprocess.Popen([
+            str(self.exe), "-c", str(self.cfg), "--mod-directory", str(MODS),
+            "--start-server", str(self.save), "--server-settings", str(self.settings),
+            "--port", str(self.game_port),
+            "--rcon-port", str(self.port), "--rcon-password", self.password,
+        ], stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"server exited early, see .dev/server-{self.label}.log")
+            try:
+                self.rcon = Rcon(self.port, self.password)
+                return self.rcon
+            except (OSError, ConnectionError):
+                time.sleep(1)
+        raise TimeoutError("RCON not reachable")
+
+    def __exit__(self, *exc) -> None:
+        try:
+            self.rcon.cmd("/quit")
+            self.rcon.close()
+        except Exception:
+            pass
+        try:
+            self.proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+
+
+# --- helpers ------------------------------------------------------------------------
+def create_save(exe: Path, cfg: Path, name: str, seed: int) -> Path:
+    save = SAVES / f"{name}.zip"
+    if save.exists():
+        save.unlink()
+    code, out = fc.run(exe, cfg, ["--create", str(save), "--map-gen-seed", str(seed)], 600)
+    if code != 0 or not save.exists():
+        raise RuntimeError(f"--create failed ({code}): {out[-500:]}")
+    return save
+
+
+def bench(exe, cfg, save: Path) -> float:
+    code, out = fc.run(exe, cfg, ["--benchmark", str(save), "--benchmark-ticks", "7200",
+                                  "--benchmark-runs", "3", "--benchmark-sanitize"], 900)
+    m = re.search(r"avg:\s*([\d.]+)\s*ms", out)
+    if code != 0 or not m:
+        raise RuntimeError("benchmark failed: " + out[-400:])
+    return float(m.group(1))
+
+
+def client_env() -> dict:
+    """Environment of a windowed test client. SteamAppId marks it as launched by Steam: otherwise the
+    Steam API may answer "requires game restart" and hand the launch to Steam (user profile, no args)."""
+    return {**os.environ, "SteamAppId": os.environ.get("FACTORIO_STEAM_APPID", "427520")}
+
+
+def rjson(rcon: Rcon, command: str) -> dict:
+    raw = rcon.cmd(command)
+    start = raw.find("{")
+    if start < 0:
+        raise RuntimeError(f"unexpected {command} output: " + raw[:300])
+    return json.loads(raw[start:raw.rfind("}") + 1])
+
+
+def script_tick_ms(exe, cfg, save: Path, ticks: int = 900, runs: int = 3) -> tuple[list[float], float]:
+    """Script time per tick (ms, minimum over `runs` benchmarks of the same save: removes machine
+    noise, the game is deterministic) sorted from worst, and max whole update; tick 0 excluded."""
+    best: dict[str, tuple[float, float]] = {}
+    for _ in range(runs):
+        code, out = fc.run(exe, cfg, ["--benchmark", str(save), "--benchmark-ticks", str(ticks),
+                                      "--benchmark-verbose", "all"], 900)
+        lines = [l for l in out.splitlines() if l.startswith("tick,") or re.match(r"^t\d+,", l)]
+        if code != 0 or not lines:
+            raise RuntimeError("verbose benchmark failed: " + out[-400:])
+        head = lines[0].split(",")
+        i_script, i_whole = head.index("scriptUpdate"), head.index("wholeUpdate")
+        for l in lines[1:]:
+            r = l.split(",")
+            if r[0] == "t0":
+                continue
+            cur = (int(r[i_script]) / 1e6, int(r[i_whole]) / 1e6)
+            prev = best.get(r[0])
+            best[r[0]] = cur if prev is None else (min(prev[0], cur[0]), min(prev[1], cur[1]))
+    return sorted((v[0] for v in best.values()), reverse=True), max(v[1] for v in best.values())
+
+
+def desync_lines(logs: list[Path]) -> list[str]:
+    out = []
+    for f in logs:
+        if f.exists():
+            text = f.read_text(encoding="utf-8", errors="replace")
+            out += [f"{f.parent.name}/{f.name}: {ln.strip()[:120]}" for ln in text.splitlines() if "desync" in ln.lower()]
+    return out
+
+
+def client_session(exe, cfg, save: Path, label: str, body, locale: str = "", before=None) -> None:
+    """Dedicated server + one windowed client connected to it (real multiplayer: the client simulates the same game);
+    body(rcon) runs once the player is in. Multiplayer sync check around it: CRC forced before and after the body,
+    then the client must still be connected and no log may mention a desync (else MP_FAILS). `before(rcon)` runs on
+    the server before the client joins."""
+    client_data = DEV / "client-write-data"
+    client_data.mkdir(parents=True, exist_ok=True)
+    for old in ("factorio-current.log", "factorio-previous.log"):
+        if (client_data / old).exists():
+            (client_data / old).unlink()
+    client_cfg = DEV / "config" / "client.ini"
+    client_cfg.write_text("[path]\nread-data=__PATH__executable__/../../data\n"
+                          f"write-data={client_data.as_posix()}\n"
+                          + (f"[general]\nlocale={locale}\n" if locale else ""), encoding="utf-8")
+    server = Server(exe, cfg, save, label)
+    with server as rcon:
+        if before:
+            for _ in range(2):  # the first commands after start-up can be dropped
+                rcon.cmd("/sc rcon.print('ack')")
+            before(rcon)
+        client = subprocess.Popen([str(exe), "-c", str(client_cfg), "--mod-directory", str(MODS),
+                                   "--mp-connect", f"127.0.0.1:{server.game_port}"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=client_env())
+        try:
+            for _ in range(2):
+                rcon.cmd("/sc rcon.print('ack')")
+            deadline = time.time() + 180
+            while time.time() < deadline and "1" not in rcon.cmd("/sc rcon.print(#game.connected_players)"):
+                time.sleep(2)
+            time.sleep(8)
+            rcon.cmd("/sc local p = game.players[1] if p.controller_type == defines.controllers.cutscene then p.exit_cutscene() end")
+            time.sleep(2)
+            rcon.cmd("/sc game.forces.enemy.set_cease_fire('player', true) game.forces.player.set_cease_fire('enemy', true)")
+            rcon.cmd("/sc game.force_crc()")
+            body(rcon)
+            rcon.cmd("/sc game.force_crc()")
+            time.sleep(3)
+            conn = rcon.cmd("/sc rcon.print(#game.connected_players)").strip()
+            if conn != "1":
+                MP_FAILS.append(f"{label}: client dropped ({conn} connected)")
+        finally:
+            client.terminate()
+            try:
+                client.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                client.kill()
+            subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
+                            + str(client_cfg) + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+                           capture_output=True)
+    desync = desync_lines([DEV / f"server-{label}.log", client_data / "factorio-current.log"])
+    if desync:
+        MP_FAILS.append(f"{label}: {desync[:3]}")
+    print(f"  multiplayer sync ({label}): {'desync ' + str(desync[:3]) if desync else 'no desync, client still connected'}", flush=True)
+
+
+def scenario_mp_probe(exe, cfg, seed) -> bool:
+    """Self-test of the multiplayer sync check: a global set on the server before the client joins (outside storage) decides
+    whether a rock is created, a CRC is forced; the check must report the desync. Passes when the desync IS detected."""
+    print("== mp-probe (deliberate desync, the sync check must catch it)")
+    fc.ensure_layout(Path(fc.load_env()["FACTORIO_PATH"]), enable_mod=True)
+    save = create_save(exe, cfg, "mp-probe", seed + 53)
+    fails = len(MP_FAILS)
+
+    def before(rcon):
+        # state kept outside storage (the classic multiplayer bug): the client joining later does not have it
+        rcon.cmd("/sc ns_probe_flag = true")
+
+    def body(rcon):
+        print("    server flag:", rcon.cmd("/sc rcon.print(tostring(ns_probe_flag)) if ns_probe_flag then local p = game.players[1].position "
+                 "game.players[1].surface.create_entity({name = 'big-rock', position = {p.x + 5, p.y + 5}}) end").strip())
+        for _ in range(3):
+            rcon.cmd("/sc game.force_crc()")
+            time.sleep(4)
+
+    client_session(exe, cfg, save, "mp-probe", body, before=before)
+    caught = MP_FAILS[fails:]
+    del MP_FAILS[fails:]
+    print(f"  deliberate desync caught: {caught[:1]} -> {'OK' if caught else 'FAIL'}", flush=True)
+    return bool(caught)
+
+
+def mod_storage_version(rcon: Rcon) -> str:
+    for _ in range(2):  # the first commands after start-up can be dropped
+        rcon.cmd("/sc rcon.print('ack')")
+    return rcon.cmd(MOD_LUA + "rcon.print(tostring(storage.version))").strip()
+
+
+def scenario_smoke(exe, cfg, seed) -> bool:
+    """Fresh save with the mod: the server starts, ticks, and the mod's storage is at a schema version."""
+    print("== smoke")
+    save = create_save(exe, cfg, "smoke", seed)
+    with Server(exe, cfg, save, "smoke") as rcon:
+        version = mod_storage_version(rcon)
+        tick = rcon.cmd("/sc rcon.print(game.tick)").strip()
+    print(f"  storage.version={version} tick={tick}")
+    return version.isdigit() and int(version) >= 1
+
+
+def scenario_existing(exe, cfg, seed) -> bool:
+    """Save created without the mod, then loaded with it: on_configuration_changed must migrate storage."""
+    print("== existing (mod added to a running game)")
+    fc.ensure_layout(Path(fc.load_env()["FACTORIO_PATH"]), enable_mod=False)
+    sync_mod_list()
+    try:
+        save = create_save(exe, cfg, "existing", seed + 7)
+    finally:
+        fc.ensure_layout(Path(fc.load_env()["FACTORIO_PATH"]), enable_mod=True)
+        sync_mod_list()
+    with Server(exe, cfg, save, "existing") as rcon:
+        version = mod_storage_version(rcon)
+    log = (DEV / "server-existing.log").read_text(encoding="utf-8", errors="replace")
+    selftest = f"[{MOD_NAME}] INFO selftest OK" in log or "selftest OK" in (DEV / "write-data" / "factorio-current.log").read_text(encoding="utf-8", errors="replace")
+    print(f"  storage.version={version} selftest={'OK' if selftest else 'MISSING'}")
+    return version.isdigit() and selftest
+
+
+def scenario_capture(exe, cfg, seed) -> bool:
+    """Server + windowed client: sync check around a screenshot taken through the connected player."""
+    print("== capture (windowed client)")
+    save = create_save(exe, cfg, "capture", seed + 11)
+    shot = f"{MOD_NAME}-capture.png"
+    out = DEV / "client-write-data" / "script-output" / shot
+    if out.exists():
+        out.unlink()
+
+    def body(rcon):
+        rcon.cmd("/sc game.take_screenshot({player = game.players[1], path = '" + shot + "', resolution = {1280, 720}, "
+                 "zoom = 1, show_gui = true, by_player = game.players[1]})")
+        time.sleep(5)
+
+    client_session(exe, cfg, save, "capture", body)
+    print(f"  screenshot: {out if out.exists() else 'MISSING'}")
+    return out.exists()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scenario", nargs="?", default="all",
+                    help="all, or one or more (comma separated) of the scenario names below")
+    ap.add_argument("--seed", type=int, default=424242)
+    args = ap.parse_args()
+    env = fc.load_env()
+    if not env.get("FACTORIO_PATH"):
+        print("FACTORIO_PATH missing", file=sys.stderr)
+        return 2
+    exe, cfg = fc.ensure_layout(Path(env["FACTORIO_PATH"]))
+    global MODS
+    MODS = freeze_mods()
+    runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
+            "mp-probe": scenario_mp_probe}
+    headless = ["smoke", "existing"]
+    names = headless if args.scenario == "all" else args.scenario.split(",")
+    unknown = [n for n in names if n not in runs]
+    if unknown:
+        print("unknown scenario(s):", unknown, "- known:", sorted(runs), file=sys.stderr)
+        return 2
+    results = {}
+    try:
+        for n in names:
+            try:
+                fails = len(MP_FAILS)
+                results[n] = runs[n](exe, cfg, args.seed)
+                if len(MP_FAILS) > fails:
+                    print("  multiplayer sync FAIL:", MP_FAILS[fails:], flush=True)
+                    results[n] = False
+            except Exception:  # one scenario crashing must not hide the next ones
+                import traceback
+                traceback.print_exc()
+                results[n] = False
+            print(f"  -> {'OK' if results[n] else 'FAIL'}", flush=True)
+    finally:
+        fc.ensure_layout(Path(env["FACTORIO_PATH"]), enable_mod=True)
+    print("\nRESULT:", "OK" if all(results.values()) else "FAIL", results)
+    return 0 if all(results.values()) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
