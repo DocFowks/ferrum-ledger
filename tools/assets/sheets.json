@@ -3,7 +3,8 @@
   "inbox_env": "FL_NANO_INBOX",
   "inbox_default": ".dev/nano-inbox",
   "chromas": { "magenta": "#FF00FF", "green": "#00FF00" },
-  "glow": { "min": 200, "sat": 60, "dim": 0.35 },
+  "glow": { "min": 235, "sat": 120, "dim": 0.35, "halo": 0.03, "halo_alpha": 0.55 },
+  "edge_despill": 0.004,
   "shadow": { "offset": 0.07, "alpha": 150, "blur": 4, "shift_px": 8 },
   "sheets": [
     { "id": "S01", "kind": "entity", "cols": 4, "rows": 2, "chroma": "magenta",

@@ -60,13 +60,58 @@ def split_points(occ: np.ndarray, parts: int) -> list[int]:
     return cuts
 
 
+def edge_despill(img: Image.Image, chroma: tuple[int, int, int], reach: float) -> Image.Image:
+    """Removes the chroma tint from a band along the cut-out's outline (`reach` x the image's short side). key_out
+    only despills soft edges: generators leave a dark, fully opaque, chroma-tinted rim."""
+    dom = [i for i in range(3) if chroma[i] >= 128]
+    oth = [i for i in range(3) if chroma[i] < 128]
+    if not dom or not oth:
+        return img
+    r = max(1, round(min(img.size) * reach))
+    hole = img.getchannel("A").point(lambda v: 255 if v < 250 else 0).filter(ImageFilter.MaxFilter(2 * r + 1))
+    arr = np.asarray(img, dtype=np.int16).copy()
+    band = (np.asarray(hole) > 0) & (arr[..., 3] > 0)
+    spill = np.clip(arr[..., dom].min(axis=-1) - arr[..., oth].max(axis=-1), 0, None)
+    for i in dom:
+        arr[..., i] = np.where(band, arr[..., i] - spill, arr[..., i])
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+
+
+def main_blob(img: Image.Image, gap: float = 0.02) -> Image.Image:
+    """Keeps the main object of a cell: along each axis, the heaviest run of occupied lines (runs closer than
+    `gap` x length are merged). Drops a neighbour's part that a grid cut left in the cell."""
+    arr = np.asarray(img).copy()
+    for axis in (0, 1):
+        a = arr[..., 3].astype(np.int64)
+        prof = a.sum(axis=axis)
+        occ = prof > 255 * 2
+        runs, start, last, tol = [], None, None, max(1, int(len(prof) * gap))
+        for i in np.flatnonzero(occ):
+            if start is None or i - last > tol:
+                if start is not None:
+                    runs.append((start, last))
+                start = i
+            last = i
+        if start is not None:
+            runs.append((start, last))
+        if len(runs) > 1:
+            lo, hi = max(runs, key=lambda r: prof[r[0]:r[1] + 1].sum())
+            keep = np.zeros(len(prof), bool)
+            keep[lo:hi + 1] = True
+            if axis == 0:
+                arr[:, ~keep] = 0
+            else:
+                arr[~keep, :] = 0
+    return Image.fromarray(arr, "RGBA")
+
+
 def slice_sheet(img: Image.Image, sheet: dict, cfg: dict, warnings: list[str]) -> list[Image.Image]:
     """Keyed cells in reading order. The background colour is measured (generators rarely hit the exact hex)."""
     nominal = pa.hex_rgb(cfg["chromas"][sheet["chroma"]])
     bg = pa.detect_background(img)
     if math.dist(bg, nominal) > 80:
         warnings.append(f"{sheet['id']}: background {bg} far from {sheet['chroma']} {nominal}: check the image")
-    keyed = pa.key_out(img, bg)
+    keyed = edge_despill(pa.key_out(img, bg), bg, cfg["edge_despill"])
     if sheet["cols"] * sheet["rows"] == 1:
         boxes = [(0, 0, img.width, img.height)]
     else:
@@ -104,25 +149,41 @@ def shadow_of(main: Image.Image, s: dict) -> Image.Image:
 def entity_layers(cells: list[Image.Image], e: dict, cfg: dict) -> dict[str, Image.Image]:
     """main (body, lights off), shadow, glow (one frame per cell, strip)."""
     g = cfg["glow"]
-    frames = [pa.trim(cells[i]) for i in e["cells"]]
+    frames = [pa.trim(main_blob(cells[i])) for i in e["cells"]]
     fw, fh = e["frame"]
     first = frames[0]
     ratio = min(e["tiles"] * pa.TILE_PX * e["fill"] / first.width, fw / first.width, fh / first.height)
-    placed, bottom = [], None
-    for f in frames:
-        img, b = place(f, ratio, (fw, fh), bottom)
-        bottom = b if bottom is None else bottom
-        placed.append(img)
-    body = np.asarray(placed[0], dtype=np.float32)
+    # lit pixels are found at full resolution (a lamp is 2 px once scaled), then body and glow share one placement
+    lits = [glow_layer(f, g) for f in frames]
+    body = np.asarray(frames[0], dtype=np.float32).copy()
     lit0 = lit_mask(body.astype(np.int16), g)
-    body[..., :3] = np.where(lit0[..., None], body[..., :3] * g["dim"], body[..., :3])
-    main = Image.fromarray(np.clip(body, 0, 255).astype(np.uint8), "RGBA")
-    strip = Image.new("RGBA", (fw * len(placed), fh), (0, 0, 0, 0))
-    for k, img in enumerate(placed):
-        arr = np.asarray(img, dtype=np.int16)
-        glow = np.where(lit_mask(arr, g)[..., None], arr, 0).astype(np.uint8)
-        strip.paste(Image.fromarray(glow, "RGBA"), (k * fw, 0))
+    # the painted bloom around a lamp goes dark with it: saturated pixels near a lit one
+    r = max(1, round(first.width * g["halo"]))
+    near = np.asarray(Image.fromarray((lit0 * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(2 * r + 1))) > 0
+    rgb = body[..., :3]
+    bloom = near & ((rgb.max(axis=-1) - rgb.min(axis=-1)) >= g["sat"] / 2)
+    body[..., :3] = np.where((lit0 | bloom)[..., None], rgb * g["dim"], rgb)
+    main, bottom = place(Image.fromarray(np.clip(body, 0, 255).astype(np.uint8), "RGBA"), ratio, (fw, fh), None)
+    strip = Image.new("RGBA", (fw * len(frames), fh), (0, 0, 0, 0))
+    for k, (f, lit) in enumerate(zip(frames, lits)):
+        # each frame is bottom-aligned to the body: generators shift the object a little between cells
+        img, _ = place(lit, ratio, (fw, fh), bottom)
+        strip.paste(img, (k * fw, 0))
     return {"": main, "-shadow": shadow_of(main, cfg["shadow"]), "-glow": strip}
+
+
+def glow_layer(frame: Image.Image, g: dict) -> Image.Image:
+    """Lit pixels of one frame over a soft halo of themselves (additive overlay: black = nothing)."""
+    arr = np.asarray(frame, dtype=np.int16)
+    lit = np.where(lit_mask(arr, g)[..., None], arr, 0).astype(np.uint8)
+    core = Image.fromarray(lit, "RGBA")
+    r = max(1, round(frame.width * g["halo"]))
+    halo = core.filter(ImageFilter.GaussianBlur(r))
+    halo.putalpha(halo.getchannel("A").point(lambda v: int(min(255, v * 2) * g["halo_alpha"])))  # blur thins it
+    out = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    out.alpha_composite(halo)
+    out.alpha_composite(core)
+    return out
 
 
 def rotate(img: Image.Image, quarter_turns: int) -> Image.Image:
@@ -134,7 +195,7 @@ def line_strip(cells: list[Image.Image], sheet: dict) -> Image.Image:
     """16 tiles, frame k = neighbour mask k (N=1 E=2 S=4 W=8). One scale for every part: the straight piece's
     length is one tile."""
     t = sheet["tile"]
-    parts = {k: pa.trim(cells[i]) for k, i in sheet["parts"].items()}
+    parts = {k: pa.trim(main_blob(cells[i])) for k, i in sheet["parts"].items()}
     s = t / parts["straight_h"].width
 
     def scaled(k: str) -> Image.Image:
