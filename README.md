@@ -55,8 +55,12 @@ Les outils n'utilisent jamais le profil Factorio de l'utilisateur : config, mods
 
 ## Publier une version
 Rien n'est publié sans l'accord explicite de Fowks.
+Version de la première release : **0.4.0**. Sur le mod portal, choisir la licence « CC BY-NC-SA 4.0 ».
 1. Monter `version` dans `mod/ferrum-ledger/info.json` et ajouter le bloc en tête de `changelog.txt`.
 2. `python tools/release_check.py` puis la batterie complète (`run_tests`, `factorio_check --zip`, `factorio_rcon all` + scénarios clients).
 3. Tag git `v<version>`. Envoi sur le mod portal ou GitHub : étape manuelle, sur accord.
+
+## Licence
+[CC BY-NC-SA 4.0](LICENSE.txt) : partage et adaptation autorisés avec mention de l'auteur, sans usage commercial, sous la même licence. Les graphismes de Factorio restent la propriété de Wube Software.
 
 Graphismes : sprites vanilla recolorés en attendant les vrais (voir `docs/assets.md`).

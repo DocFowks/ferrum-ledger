@@ -1,0 +1,15 @@
+Ferrum Ledger
+Copyright (c) 2026 Fowks
+
+This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+International License (CC BY-NC-SA 4.0).
+
+Summary (not a substitute for the license): you may share and adapt this work, provided you
+give appropriate credit, do not use it for commercial purposes, and distribute your
+contributions under the same license.
+
+Full legal code: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+Human-readable summary: https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Factorio and its game assets are the property of Wube Software. This mod references base-game
+graphics by path at runtime; they are not included in, nor covered by, this license.

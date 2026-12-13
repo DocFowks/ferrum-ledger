@@ -60,6 +60,9 @@ def main() -> int:
     head = (MOD_SRC / "changelog.txt").read_text(encoding="utf-8").splitlines()[:3]
     check(len(head) >= 2 and head[0].startswith("-" * 99) and head[1] == f"Version: {version}",
           "changelog starts with a 99-dash line and the current version")
+    lic = MOD_SRC / "LICENSE.txt"
+    check(lic.exists() and lic.read_text(encoding="utf-8") == (ROOT / "LICENSE.txt").read_text(encoding="utf-8"),
+          "LICENSE.txt in the mod, same as the repo's")
     thumb = MOD_SRC / "thumbnail.png"
     check(thumb.exists() and png_size(thumb) == THUMB_SIZE, f"thumbnail.png {THUMB_SIZE[0]}x{THUMB_SIZE[1]}")
 
