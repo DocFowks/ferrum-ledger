@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ferrum Ledger — stockage en réseau pour Factorio</title>
+<meta name="description" content="Ferrum Ledger : un registre de stockage en réseau pour Factorio 2.1. Cartouches, pupitre avec recherche, importeurs et exportateurs.">
+<meta property="og:title" content="Ferrum Ledger — stockage en réseau pour Factorio">
+<meta property="og:description" content="Vos objets deviennent des comptes. Un seul pupitre les atteint tous.">
+<meta property="og:image" content="img/desk.jpg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-text">
+    <p class="kicker">Mod pour Factorio 2.1 · jeu de base</p>
+    <h1>Ferrum Ledger</h1>
+    <p class="lede">Vos objets deviennent des comptes, rangés sur des cartouches. Un seul pupitre les atteint tous.</p>
+    <div class="cta">
+      <a class="download" href="https://github.com/{{REPO}}/releases/latest/download/ferrum-ledger-installer.zip">Télécharger l'installeur <span>(Steam)</span></a>
+      <p class="meta">Version {{VERSION}} · Windows · <a href="https://github.com/{{REPO}}/releases/latest">notes de version</a></p>
+    </div>
+  </div>
+  <figure class="hero-shot"><img src="img/desk.jpg" alt="Le pupitre du registre : recherche « plaque », jauge de capacité, objets du réseau" fetchpriority="high"></figure>
+</header>
+
+<main>
+  <section class="entry">
+    <p class="ref">001</p>
+    <div class="copy">
+      <h2>Un réseau, un noyau</h2>
+      <p>Posez un noyau, tirez des liaisons, accolez des baies. Tant que le noyau est alimenté (100 kW, plus 5 kW par bloc et 10 kW par cartouche), le réseau est en ligne. Sans courant, sans noyau ou avec deux noyaux, il se fige : rien n'entre, rien ne sort, rien n'est perdu.</p>
+    </div>
+    <figure><img src="img/network.jpg" alt="Noyau, liaison, baie, pupitre, importeur et exportateur reliés à leurs coffres" loading="lazy"></figure>
+  </section>
+
+  <section class="entry">
+    <p class="ref">002</p>
+    <div class="copy">
+      <h2>Cartouches</h2>
+      <p>Quatre tailles : 4k, 16k, 64k et 256k objets, de 16 à 128 sortes. Le contenu reste dans la cartouche quand on la retire, la mine ou la détruit. La baie affiche le remplissage de chacune.</p>
+    </div>
+    <figure><img src="img/rack.jpg" alt="Panneau latéral de la baie : remplissage de deux cartouches" loading="lazy"></figure>
+  </section>
+
+  <section class="entry">
+    <p class="ref">003</p>
+    <div class="copy">
+      <h2>Importeurs et exportateurs</h2>
+      <p>Posés contre un coffre ou une machine, ils trouvent leur cible seuls ; une flèche la montre. Cinq filtres. L'exportateur maintient une quantité, ou pousse tout ce qu'il peut.</p>
+    </div>
+    <figure><img src="img/io-panel.jpg" alt="Réglages de l'exportateur : cible, filtres, quantité à maintenir" loading="lazy"></figure>
+  </section>
+</main>
+
+<footer class="install">
+  <h2>Installer</h2>
+  <ol>
+    <li>Téléchargez <a href="https://github.com/{{REPO}}/releases/latest/download/ferrum-ledger-installer.zip">l'installeur</a> et extrayez tout le zip.</li>
+    <li>Quittez Factorio, puis double-cliquez sur <code>install-ferrum-ledger.bat</code>.</li>
+    <li>Le script trouve Factorio via Steam, copie le mod dans <code>%APPDATA%\Factorio\mods</code>, retire les anciennes versions et active le mod.</li>
+  </ol>
+  <p class="manual">Autre version que Steam : prenez <code>ferrum-ledger_{{VERSION}}.zip</code> dans la <a href="https://github.com/{{REPO}}/releases/latest">dernière release</a>, copiez-le dans votre dossier <code>mods</code> et activez-le dans Menu › Mods. Jeu de base uniquement : Space Age et Quality ne sont pas pris en charge.</p>
+  <p class="legal">Licence CC BY-NC-SA 4.0 · Factorio est une marque de Wube Software ; ce mod n'est pas affilié à Wube.</p>
+</footer>
+
+</body>
+</html>

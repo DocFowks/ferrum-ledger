@@ -2,6 +2,8 @@
 
 Mod Factorio 2.1 (jeu de base, sans Space Age ni Quality) : un **registre de stockage en réseau**. Les objets sont rangés sous forme de comptes sur des cartouches ; un seul pupitre, avec recherche, atteint tout le réseau ; importeurs et exportateurs relient coffres et machines.
 
+**Installer** : télécharger `ferrum-ledger-installer.zip` dans la dernière release GitHub, tout extraire, quitter Factorio, lancer `install-ferrum-ledger.bat` (Factorio Steam, Windows). Autres versions : copier `ferrum-ledger_<version>.zip` dans le dossier `mods`.
+
 ## En jeu
 | Bloc | Rôle |
 |---|---|
@@ -21,11 +23,20 @@ Un réseau sans noyau, avec deux noyaux ou sans courant est hors ligne : rien n'
 | `tests/` | tests Lua purs (hors zip) |
 | `tools/` | outillage Python : build, tests, chargement en jeu, scénarios RCON |
 | `docs/` | spec, plan, liste des graphismes à produire |
+| `installer/` | `install-ferrum-ledger.bat` (Steam) |
+| `site/` | site vitrine (GitHub Pages) |
+| `.github/workflows/` | Release (tag `v*` → zip + installeur) et Site (Pages) |
 | `.dev/` | local, non versionné : venv, config Factorio isolée, saves, logs |
 
 ## Build
 ```powershell
 python tools/package_mod.py          # dist/ferrum-ledger_<version>.zip
+```
+```powershell
+python tools/build_installer.py      # dist/ferrum-ledger-installer.zip (zip du mod + .bat)
+```
+```powershell
+python tools/build_site.py --repo OWNER/NAME   # _site/ (aperçu local du site)
 ```
 ```powershell
 python tools/release_check.py        # vérifications d'avant publication (zip, info.json, locales, fichiers interdits)
@@ -58,7 +69,8 @@ Rien n'est publié sans l'accord explicite de Fowks.
 Version de la première release : **0.4.0**. Sur le mod portal, choisir la licence « CC BY-NC-SA 4.0 ».
 1. Monter `version` dans `mod/ferrum-ledger/info.json` et ajouter le bloc en tête de `changelog.txt`.
 2. `python tools/release_check.py` puis la batterie complète (`run_tests`, `factorio_check --zip`, `factorio_rcon all` + scénarios clients).
-3. Tag git `v<version>`. Envoi sur le mod portal ou GitHub : étape manuelle, sur accord.
+3. Tag `v<version>` et push du tag (branche `main`) : l'Action **Release** construit le zip et l'installeur et les attache à la GitHub Release ; l'Action **Site** redéploie la page. Activer Pages (source : GitHub Actions) dans les réglages du dépôt.
+4. Mod portal : envoi manuel du zip, licence « CC BY-NC-SA 4.0 ».
 
 ## Licence
 [CC BY-NC-SA 4.0](LICENSE.txt) : partage et adaptation autorisés avec mention de l'auteur, sans usage commercial, sous la même licence. Les graphismes de Factorio restent la propriété de Wube Software.

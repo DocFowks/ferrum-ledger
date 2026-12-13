@@ -1,0 +1,53 @@
+:root {
+  --ink: #d9d4c7;
+  --dim: #8f8a7e;
+  --steel: #1b1d1f;
+  --plate: #25282b;
+  --rule: #3a3e42;
+  --amber: #f2b632;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --sans: "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--steel); color: var(--ink); font: 17px/1.6 var(--sans); }
+a { color: var(--amber); }
+img { display: block; width: 100%; height: auto; }
+
+.hero {
+  display: grid; grid-template-columns: minmax(18rem, 1fr) 1.4fr; gap: 3rem; align-items: center;
+  max-width: 76rem; margin: 0 auto; padding: 5rem 2rem 4rem;
+}
+.kicker { font: 600 0.8rem/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--dim); }
+h1 { font-size: clamp(2.8rem, 6vw, 4.6rem); line-height: 1; margin: 0.6rem 0 1rem; letter-spacing: -0.02em; }
+.lede { font-size: 1.25rem; color: var(--ink); max-width: 30rem; }
+.download {
+  display: inline-block; margin-top: 1.2rem; padding: 0.9rem 1.4rem; background: var(--amber); color: #17140c;
+  font-weight: 700; text-decoration: none; border-radius: 3px; transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.download:hover { transform: translateY(-2px); box-shadow: 0 6px 0 #8a6614; }
+.download span { font-weight: 400; }
+.meta { font: 0.85rem var(--mono); color: var(--dim); }
+.hero-shot { margin: 0; border: 1px solid var(--rule); box-shadow: 0 24px 60px #0008; }
+
+main { max-width: 76rem; margin: 0 auto; padding: 0 2rem; }
+.entry {
+  display: grid; grid-template-columns: 4rem 1fr 1.3fr; gap: 2rem; align-items: start;
+  padding: 3rem 0; border-top: 1px solid var(--rule);
+}
+.ref { font: 700 1rem/1 var(--mono); color: var(--amber); margin: 0.4rem 0 0; }
+h2 { margin: 0 0 0.6rem; font-size: 1.6rem; }
+.entry figure { margin: 0; border: 1px solid var(--rule); opacity: 0; transform: translateY(12px); animation: rise 0.6s ease forwards; animation-timeline: view(); animation-range: entry 0% entry 60%; }
+@keyframes rise { to { opacity: 1; transform: none; } }
+@supports not (animation-timeline: view()) { .entry figure { opacity: 1; transform: none; animation: none; } }
+
+.install { max-width: 76rem; margin: 2rem auto 0; padding: 3rem 2rem 4rem; border-top: 1px solid var(--rule); }
+.install ol { padding-left: 1.2rem; max-width: 46rem; }
+code { font-family: var(--mono); background: var(--plate); padding: 0.1rem 0.35rem; border-radius: 2px; }
+.manual { color: var(--dim); max-width: 46rem; }
+.legal { font: 0.8rem var(--mono); color: var(--dim); margin-top: 2.5rem; }
+
+@media (max-width: 52rem) {
+  .hero { grid-template-columns: 1fr; padding-top: 3rem; }
+  .entry { grid-template-columns: 1fr; gap: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) { .entry figure { animation: none; opacity: 1; transform: none; } .download { transition: none; } }
