@@ -15,6 +15,7 @@ Scenarios:
   mp        client joins a running network, acts, rack mined with terminal open, desk destroyed; CRC checks
   upgrade   save made with an older version (git tag, --upgrade-from) loads with the current mod
   refs      reference screenshots of every block next to vanilla siblings (asset-refs/, for Nano Banana)
+  art-client own art (--mod-src): glow overlays on online / off offline, screenshots day, night, offline
   all       smoke, existing, upgrade, m1, m3, m4, perf (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
@@ -1147,11 +1148,65 @@ def scenario_refs(exe, cfg, seed) -> bool:
     return len(got) == len(plan)
 
 
+def scenario_art_client(exe, cfg, seed) -> bool:
+    """Windowed client with the mod's own art (use --mod-src, e.g. the ledger_art selftest copy): glow overlays
+    on while the network is online, gone when it is offline; screenshots day / night / offline."""
+    print("== art-client (own art, glow overlays)")
+    save = create_save(exe, cfg, "art-client", seed + 121)
+    shots_dir = DEV / "client-write-data" / "script-output"
+    shots = [("art-day", 0), ("art-night", 0.5)]
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    def overlays(rcon) -> int:
+        return int(lua(rcon, "local n = 0 for _, o in pairs(rendering.get_all_objects('" + MOD_NAME + "')) do "
+                             "if o.type == 'animation' then n = n + 1 end end rcon.print(n)").strip())
+
+    def shot(rcon, name, daytime):
+        rcon.cmd("/sc local p = game.players[1] game.take_screenshot({player = p, by_player = p, path = '" + name + ".png', "
+                 f"position = {{4.5, 0.8}}, resolution = {{1600, 900}}, zoom = 3, daytime = {daytime}, "
+                 "show_gui = false, show_entity_info = false, anti_alias = true})")
+        time.sleep(3)
+
+    def body(rcon):
+        r = lua(rcon, REFS_LAYOUT).strip()
+        if r != "refs layout ok":
+            raise RuntimeError(f"refs layout failed: {r}")
+        lua(rcon, "local s = game.surfaces[1] s.create_entity({name = 'electric-energy-interface', position = {-3, -3}, force = 'player'}) "
+                  "s.create_entity({name = 'medium-electric-pole', position = {-1.5, 0.5}, force = 'player'})")
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(3)
+        rcon.cmd(DEV_CMD + "power")
+        time.sleep(1)
+        state = nets(rcon)[0]["state"]
+        n_on = overlays(rcon)
+        check("online: one overlay per block with art (5)", state == "online" and n_on == 5, f"state={state} overlays={n_on}")
+        for name, daytime in shots:
+            shot(rcon, name, daytime)
+        lua(rcon, "game.surfaces[1].find_entity('electric-energy-interface', {-3, -3}).destroy()")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        time.sleep(1)
+        n_off = overlays(rcon)
+        check("offline: overlays gone", nets(rcon)[0]["state"] != "online" and n_off == 0, f"overlays={n_off}")
+        shot(rcon, "art-offline", 0.5)
+
+    client_session(exe, cfg, save, "art-client", body)
+    names = [n for n, _ in shots] + ["art-offline"]
+    got = [n for n in names if (shots_dir / f"{n}.png").exists()]
+    check("screenshots", len(got) == len(names), str(got))
+    return all(checks.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
                     help="all, or one or more (comma separated) of the scenario names below")
     ap.add_argument("--seed", type=int, default=424242)
+    ap.add_argument("--mod-src", type=Path, default=None, help="run with this copy of the mod folder instead of mod/<name>")
     ap.add_argument("--upgrade-from", default="m1", help="git tag or commit of the old version (upgrade scenario)")
     args = ap.parse_args()
     global UPGRADE_FROM
@@ -1163,8 +1218,14 @@ def main() -> int:
     exe, cfg = fc.ensure_layout(Path(env["FACTORIO_PATH"]))
     global MODS
     MODS = freeze_mods()
+    if args.mod_src:  # e.g. .dev/art-selftest/<name> (tools/assets/ledger_art.py selftest --keep)
+        import shutil
+        shutil.rmtree(MODS / MOD_NAME, ignore_errors=True)
+        shutil.copytree(args.mod_src.resolve(), MODS / MOD_NAME)
+        fc.MODS_DIR = MODS  # --create uses the same copy
+        print(f"mod source: {args.mod_src}")
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client, "m4": scenario_m4, "perf": scenario_perf, "mp": scenario_mp, "upgrade": scenario_upgrade, "refs": scenario_refs}
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client, "m4": scenario_m4, "perf": scenario_perf, "mp": scenario_mp, "upgrade": scenario_upgrade, "refs": scenario_refs, "art-client": scenario_art_client}
     headless = ["smoke", "existing", "upgrade", "m1", "m3", "m4", "perf"]
     names = []
     for n in args.scenario.split(","):  # "all" expands to the headless set, and may be combined: all,mp

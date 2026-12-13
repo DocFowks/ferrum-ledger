@@ -214,17 +214,48 @@ Every cell of a row shows the SAME object, pixel-aligned; only the listed detail
 - `redo Sxx: there is a shadow / floor under the objects; the background must be flat #FF00FF only.`
 - `redo Sxx: too saturated; keep the steel muted and grey, only the lamps bright.`
 
-## 6. Après génération (étape suivante, pas encore outillée ici)
+## 6. Après génération
 
-- **Réception** : enregistrer les images dans `.dev/nano-inbox/`, sous les noms `S01.png` à `S10.png`.
-- **Découpe** : il reste à porter le pipeline de Brood Delve (`tools/assets/prepare_asset.py` et `nano_queue.py`). Il fera :
-  - le détourage chroma et le recadrage ;
-  - la séparation corps / ombre / lueur ;
-  - les planches d'animation (`line_length` = nombre de colonnes) ;
-  - la composition des 16 formes de liaison à partir des 6 pièces de S05 (croix = moyeu + 4 bras, T = moyeu + 3 bras, etc.) ;
-  - les mipmaps des icônes.
-- **Branchement dans le mod** :
-  - remplacer `Retint.copy(...)` et `Retint.icon(...)` ;
-  - pour le noyau, utiliser `animation` ;
-  - pour la baie, le pupitre et les IO, ajouter des prototypes `animation` et une surcouche `rendering.draw_animation` en ligne, cachée hors ligne.
-- **Vérification** : avec le client fenêtré, via `factorio_rcon.py refs`, en comparant avant et après.
+**1. Réception** : enregistrer les images dans `.dev/nano-inbox/` (ou dans le dossier donné par `FL_NANO_INBOX`), sous les noms `S01.png` à `S10.png`. Le suffixe est libre : `S01-v2.png` convient.
+
+**2. Découpe**, de toutes les planches ou de quelques-unes :
+```powershell
+.dev/venv/Scripts/python -I tools/assets/ledger_art.py process
+```
+```powershell
+.dev/venv/Scripts/python -I tools/assets/ledger_art.py process --sheets S01,S05
+```
+L'outil :
+- détoure le fond chroma, en mesurant sa couleur réelle ;
+- découpe la grille ;
+- **entités** : produit le corps (image 1, voyants éteints, c'est l'aspect hors ligne), l'ombre et une bande de lueur avec une image par case ;
+- **liaisons** : assemble les 16 formes à partir des 6 pièces ;
+- produit les débris, les icônes avec mipmaps et les technologies ;
+- régénère `prototypes/config/art.lua`.
+
+Les planches de contrôle sont dans `.dev/nano-inbox/_review/Sxx.png`, sur fond en damier. Le format des planches (grille, taille des images, tuiles) se règle dans `tools/assets/sheets.json`.
+
+**3. Branchement automatique** : tout ce qui figure dans `art.lua` remplace le provisoire recoloré. Ce qui manque reste provisoire.
+- **Noyau, baie, pupitre, IO** : corps et ombre fixes, plus une surcouche lumineuse animée. Elle passe par les prototypes `ldg-<bloc>-glow` et `scripts/net/glow.lua`, et ne joue que si le réseau est en ligne. Sa vitesse se règle avec `glow_speed` dans `prototypes/config/blocks.lua`.
+- **Liaisons** : les 16 variantes.
+- **Débris** : corpses `ldg-remnants` et `ldg-core-remnants`.
+- **Icônes** : objets, cartouches et technologies.
+- **Groupe d'objets** : un onglet « ldg-ledger » apparaît dès que l'icône S10 existe.
+
+**4. Vérification**
+```powershell
+.dev/venv/Scripts/python -I tools/factorio_check.py
+```
+```powershell
+.dev/venv/Scripts/python -I tools/factorio_rcon.py art-client,refs
+```
+`art-client` contrôle les captures de jour, de nuit et hors ligne, ainsi que le nombre de surcouches. `refs` permet de comparer avec les captures de référence.
+
+**Test de la chaîne sans vraies images** : la commande suivante fait passer de fausses planches dans une copie du mod.
+```powershell
+.dev/venv/Scripts/python -I tools/assets/ledger_art.py selftest --keep
+```
+On peut ensuite vérifier cette copie en jeu :
+```powershell
+.dev/venv/Scripts/python -I tools/factorio_rcon.py art-client --mod-src .dev/art-selftest/ferrum-ledger
+```

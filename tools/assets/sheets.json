@@ -1,0 +1,34 @@
+{
+  "_doc": "Nano Banana sheets of Ferrum Ledger (docs/prompts/assets-nano-banana/2026-12-13-ferrum-ledger.md) -> files under mod/<name>/graphics and prototypes/config/art.lua. Read by tools/assets/ledger_art.py. Frame sizes in HR pixels (64 px per tile, scale 0.5). cells: indexes in reading order (left to right, top to bottom).",
+  "inbox_env": "FL_NANO_INBOX",
+  "inbox_default": ".dev/nano-inbox",
+  "chromas": { "magenta": "#FF00FF", "green": "#00FF00" },
+  "glow": { "min": 200, "sat": 60, "dim": 0.35 },
+  "shadow": { "offset": 0.07, "alpha": 150, "blur": 4, "shift_px": 8 },
+  "sheets": [
+    { "id": "S01", "kind": "entity", "cols": 4, "rows": 2, "chroma": "magenta",
+      "entities": [ { "name": "core", "cells": [0, 1, 2, 3, 4, 5, 6, 7], "tiles": 2, "frame": [192, 224], "fill": 0.95, "lift": 0.12 } ] },
+    { "id": "S02", "kind": "entity", "cols": 2, "rows": 2, "chroma": "magenta",
+      "entities": [ { "name": "rack", "cells": [0, 1, 2, 3], "tiles": 1, "frame": [96, 128], "fill": 0.92, "lift": 0.2 } ] },
+    { "id": "S03", "kind": "entity", "cols": 2, "rows": 2, "chroma": "magenta",
+      "entities": [ { "name": "desk", "cells": [0, 1, 2, 3], "tiles": 1, "frame": [96, 128], "fill": 0.9, "lift": 0.2 } ] },
+    { "id": "S04", "kind": "entity", "cols": 4, "rows": 2, "chroma": "magenta",
+      "entities": [
+        { "name": "importer", "cells": [0, 1, 2, 3], "tiles": 1, "frame": [96, 128], "fill": 0.9, "lift": 0.2 },
+        { "name": "exporter", "cells": [4, 5, 6, 7], "tiles": 1, "frame": [96, 128], "fill": 0.9, "lift": 0.2 } ] },
+    { "id": "S05", "kind": "line", "cols": 3, "rows": 2, "chroma": "magenta", "name": "line", "tile": 64,
+      "parts": { "straight_h": 0, "straight_v": 1, "cross": 2, "corner_es": 3, "end_e": 4, "single": 5 },
+      "hub": 0.22 },
+    { "id": "S06", "kind": "remnants", "cols": 2, "rows": 1, "chroma": "magenta",
+      "remnants": [ { "name": "remnants-small", "cell": 0, "tiles": 1.5, "frame": [128, 128] },
+                    { "name": "remnants-large", "cell": 1, "tiles": 3, "frame": [224, 224] } ] },
+    { "id": "S07", "kind": "icons", "cols": 3, "rows": 2, "chroma": "magenta", "profile": "icon64", "folder": "icons",
+      "names": ["core", "line", "rack", "desk", "importer", "exporter"], "fill": 0.9 },
+    { "id": "S08", "kind": "icons", "cols": 2, "rows": 2, "chroma": "green", "profile": "icon64", "folder": "icons",
+      "names": ["cartridge-t1", "cartridge-t2", "cartridge-t3", "cartridge-t4"], "fill": 0.9 },
+    { "id": "S09", "kind": "icons", "cols": 2, "rows": 2, "chroma": "green", "profile": "tech256", "folder": "technology",
+      "names": ["ledger-networks", "ledger-flow", "dense-cartridges", "vast-cartridges"], "fill": 0.92 },
+    { "id": "S10", "kind": "icons", "cols": 1, "rows": 1, "chroma": "magenta", "profile": "group128", "folder": "icons",
+      "names": ["group"], "fill": 0.9 }
+  ]
+}

@@ -5,6 +5,7 @@ local Ledger = require("scripts.logic.ledger")
 local Power = require("scripts.logic.power")
 local Owners = require("scripts.logic.owners")
 local IO = require("scripts.logic.io")
+local Glow = require("scripts.net.glow")
 local bcfg = require("prototypes.config.blocks")
 local ccfg = require("prototypes.config.cartridges")
 local ncfg = require("prototypes.config.network")
@@ -78,6 +79,7 @@ function Registry.rebuild(net_id)
   net.cores, net.carts = cores, carts
   Ledger.recount(net, Registry.cart_records(net), ccfg.by_key)
   Registry.update_power(net)
+  Glow.sync(net, G().blocks)
   net.revision = (net.revision or 0) + 1
 end
 
@@ -105,6 +107,7 @@ function Registry.update_power(net)
   if net.state ~= state then
     net.state = state
     net.revision = (net.revision or 0) + 1
+    Glow.sync(net, G().blocks)
   end
 end
 
@@ -228,6 +231,7 @@ function Registry.remove_entity(entity, died)
       if storage.cart_owner[id] == block.id then storage.cart_owner[id] = nil end
     end
   end
+  Glow.off(block)
   local near = Graph.neighbours(G(), block.id)
   local r = Graph.remove(G(), block.id)
   shape_lines(near)
@@ -247,6 +251,7 @@ function Registry.resync()
   local old = storage.graph and storage.graph.blocks or {}
   for _, b in pairs(old) do
     if b.arrow and b.arrow.valid then b.arrow.destroy() end
+    Glow.off(b)
   end
   storage.graph = Graph.new()
   storage.cart_owner = {} -- racks claim their cartridges again while being re-added
