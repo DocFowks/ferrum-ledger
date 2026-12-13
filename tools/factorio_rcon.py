@@ -1019,9 +1019,16 @@ def old_mods(rev: str) -> Path:
     return root
 
 
+def latest_schema() -> int:
+    """Current storage schema = number of migrations (scripts/core/migrations.lua: one top-level function each)."""
+    import re
+    src = (fc.MOD_SRC / "scripts" / "core" / "migrations.lua").read_text(encoding="utf-8")
+    return len(re.findall(r"(?m)^  function\(st\)", src))
+
+
 def scenario_upgrade(exe, cfg, seed) -> bool:
     """A save made with an older version of the mod (git tag, --upgrade-from) loads with the current one:
-    networks, items and cartridges kept, storage migrated to the current schema, new features work on it."""
+    networks, items and cartridges kept, storage at the current schema, new features work on it."""
     global MODS
     rev = UPGRADE_FROM
     print(f"== upgrade (save from {rev} -> current)")
@@ -1057,7 +1064,9 @@ def scenario_upgrade(exe, cfg, seed) -> bool:
         version = mod_storage_version(rcon)
         time.sleep(2)
         new = nets(rcon)
-        check("storage migrated", version.isdigit() and int(version) > int(old_version), f"v{old_version} -> v{version}")
+        latest = latest_schema()  # same schema (no migration between the two versions) is a valid upgrade
+        check("storage at the current schema", version.isdigit() and int(version) == latest >= int(old_version),
+              f"v{old_version} -> v{version} (current v{latest})")
         check("networks, items and cartridges kept", [(n["items"], n["carts"]) for n in new] == [(n["items"], n["carts"]) for n in old],
               str(new[:1]))
         imp, _ = lua(rcon, M3_LAYOUT).strip().split()

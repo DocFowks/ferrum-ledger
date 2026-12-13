@@ -1,4 +1,12 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.5.0
+Date: 2026-12-14
+  Graphics:
+    - Own graphics for every block: core, rack, desk, importer, exporter, with shadows.
+    - Lit animations (gauge, lamps, screen) play while the network is online and stop when it is offline.
+    - Ledger lines drawn as riveted ducts, with all 16 joint shapes.
+    - Own remnants, item icons, cartridge icons, technology icons and an item group tab.
+---------------------------------------------------------------------------------------------------
 Version: 0.4.0
 Date: 2026-12-13
   Features:
