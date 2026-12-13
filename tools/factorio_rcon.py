@@ -5,7 +5,8 @@ Scenarios:
   existing  save created WITHOUT the mod, then the mod is added (on_configuration_changed + selftest)
   capture   dedicated server + windowed client: multiplayer sync check and a screenshot
   mp-probe  self-test of the sync check: a deliberate desync must be caught
-  all       smoke, existing (the scenarios that need no window)
+  m1        network life cycle: build, cartridges, accounting, split, rack death, power, conflict, reload
+  all       smoke, existing, m1 (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
 Everything runs in the isolated .dev/ profile (see factorio_check.py). One test Factorio at a time.
@@ -359,6 +360,133 @@ def scenario_capture(exe, cfg, seed) -> bool:
     return out.exists()
 
 
+# --- M1: networks -------------------------------------------------------------------
+DEV_CMD = "/ldg-dev "
+
+
+def lua(rcon: Rcon, code: str) -> str:
+    """One /sc line in the scenario context (no `--` comments in `code`)."""
+    return rcon.cmd("/sc " + " ".join(line.strip() for line in code.strip().splitlines()))
+
+
+def nets(rcon: Rcon) -> list[dict]:
+    return rjson(rcon, DEV_CMD + "nets")["nets"]
+
+
+M1_LAYOUT = """
+local s = game.surfaces[1]
+s.always_day = true
+s.request_to_generate_chunks({0, 0}, 2) s.force_generate_chunk_requests()
+for _, e in pairs(s.find_entities_filtered({area = {{-30, -30}, {30, 30}}})) do
+  if e.valid and e.type ~= 'character' then e.destroy() end end
+local tiles = {} for x = -30, 30 do for y = -30, 30 do tiles[#tiles + 1] = {name = 'refined-concrete', position = {x, y}} end end
+s.set_tiles(tiles)
+local function put(name, x, y) return s.create_entity({name = name, position = {x, y}, force = 'player', raise_built = true}) end
+put('electric-energy-interface', -3, -3)
+put('medium-electric-pole', -1.5, 0.5)
+put('ldg-core', 1, 1)
+for x = 2, 5 do put('ldg-line', x + 0.5, 0.5) end
+local rack = put('ldg-rack', 6.5, 0.5)
+put('ldg-desk', 7.5, 0.5)
+rack.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t1', count = 1})
+rcon.print('layout ok')
+"""
+
+
+def scenario_m1(exe, cfg, seed) -> bool:
+    """Network life cycle on a headless server: build, cartridges, accounting, split, rack death (spill keeps the
+    cartridge), power cut, conflict, save and reload."""
+    print("== m1 (networks)")
+    import pathlib
+    save = create_save(exe, cfg, "m1", seed + 21)
+    checks: dict[str, bool] = {}
+    t1 = 4000
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    with Server(exe, cfg, save, "m1") as rcon:
+        for _ in range(2):
+            rcon.cmd("/sc rcon.print('ack')")
+        print("  ", lua(rcon, M1_LAYOUT))
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(2)
+        ns = rjson(rcon, DEV_CMD + "power")["nets"]
+        check("one network", len(ns) == 1 and ns[0]["size"] == 7, str([(n["size"], n["state"]) for n in ns]))
+        net = ns[0]["id"]
+        check("online", ns[0]["state"] == "online", ns[0]["state"])
+        check("t1 capacity", ns[0]["capacity"] == t1, ns[0]["capacity"])
+        moved = rjson(rcon, DEV_CMD + f"put {net} iron-plate {t1 + 500}")["moved"]
+        check("insert capped at capacity", moved == t1, moved)
+        lua(rcon, "local r = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}) "
+                  "r.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t2', count = 1})")
+        rcon.cmd(DEV_CMD + "scan")
+        moved = rjson(rcon, DEV_CMD + f"put {net} copper-plate 3000")["moved"]
+        ns = nets(rcon)
+        check("second cartridge adds capacity", ns[0]["capacity"] == t1 + 16000 and moved == 3000,
+              f"{ns[0]['capacity']} moved {moved}")
+        taken = rjson(rcon, DEV_CMD + f"take {net} iron-plate 1000")["moved"]
+        check("take", taken == 1000 and nets(rcon)[0]["items"].get("iron-plate") == t1 - 1000)
+        before = nets(rcon)[0]["items"]
+
+        lua(rcon, "game.surfaces[1].find_entity('ldg-line', {3.5, 0.5}).die()")
+        ns = nets(rcon)
+        states = sorted(n["state"] for n in ns)
+        far = [n for n in ns if n["state"] == "no_core"]
+        check("cut line splits", len(ns) == 2 and states == ["no_core", "online"], str(states))
+        check("items follow the rack", bool(far) and far[0]["items"] == before, str(far[:1]))
+        lua(rcon, "game.surfaces[1].create_entity({name = 'ldg-line', position = {3.5, 0.5}, force = 'player', raise_built = true})")
+        ns = nets(rcon)
+        check("relink merges", len(ns) == 1 and ns[0]["items"] == before)
+
+        lua(rcon, "game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}).die()")
+        ground = lua(rcon, "local n, tagged = 0, 0 for _, e in pairs(game.surfaces[1].find_entities_filtered({name = 'item-on-ground'})) do "
+                           "if e.stack.name:find('ldg%-cartridge') then n = n + 1 if e.stack.get_tag('ldg_id') then tagged = tagged + 1 end end end "
+                           "rcon.print(n .. ' ' .. tagged)")
+        check("dead rack spills tagged cartridges", ground.strip() == "2 2", ground)
+        ns = nets(rcon)
+        check("network without the rack is empty", all(not n["items"] for n in ns), str([n["used"] for n in ns]))
+        lua(rcon, "local s = game.surfaces[1] "
+                  "local r = s.create_entity({name = 'ldg-rack', position = {6.5, 0.5}, force = 'player', raise_built = true}) "
+                  "local inv = r.get_inventory(defines.inventory.chest) local i = 0 "
+                  "for _, e in pairs(s.find_entities_filtered({name = 'item-on-ground'})) do "
+                  "if e.stack.name:find('ldg%-cartridge') then i = i + 1 inv[i].transfer_stack(e.stack) end end")
+        rcon.cmd(DEV_CMD + "scan")
+        ns = nets(rcon)
+        check("cartridges carry their contents", len(ns) == 1 and ns[0]["items"] == before, str(ns[0]["items"]))
+
+        lua(rcon, "game.surfaces[1].create_entity({name = 'ldg-core', position = {1, 3}, force = 'player', raise_built = true})")
+        rcon.cmd(DEV_CMD + "power")
+        check("two cores conflict", nets(rcon)[0]["state"] == "conflict", nets(rcon)[0]["state"])
+        lua(rcon, "game.surfaces[1].find_entity('ldg-core', {1, 3}).destroy({raise_destroy = true})")
+        time.sleep(1)
+        rcon.cmd(DEV_CMD + "power")
+        check("back online", nets(rcon)[0]["state"] == "online", nets(rcon)[0]["state"])
+
+        lua(rcon, "game.surfaces[1].find_entity('electric-energy-interface', {-3, -3}).destroy()")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        check("power cut -> unpowered", nets(rcon)[0]["state"] == "unpowered", nets(rcon)[0]["state"])
+        lua(rcon, "game.surfaces[1].create_entity({name = 'electric-energy-interface', position = {-3, -3}, force = 'player'})")
+        time.sleep(2)
+        rcon.cmd("/server-save m1-reload")
+        time.sleep(3)
+        saved = nets(rcon)
+
+    reload = DEV / "write-data" / "saves" / "m1-reload.zip"
+    check("server saved", reload.exists())
+    if reload.exists():
+        with Server(exe, cfg, reload, "m1-reload") as rcon:
+            for _ in range(2):
+                rcon.cmd("/sc rcon.print('ack')")
+            time.sleep(2)
+            again = nets(rcon)
+        same = [(n["id"], n["items"], n["carts"]) for n in again] == [(n["id"], n["items"], n["carts"]) for n in saved]
+        check("save / reload keeps networks", same, str(again[:1]))
+    return all(checks.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
@@ -373,8 +501,8 @@ def main() -> int:
     global MODS
     MODS = freeze_mods()
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe}
-    headless = ["smoke", "existing"]
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1}
+    headless = ["smoke", "existing", "m1"]
     names = headless if args.scenario == "all" else args.scenario.split(",")
     unknown = [n for n in names if n not in runs]
     if unknown:

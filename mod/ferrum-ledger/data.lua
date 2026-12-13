@@ -1,1 +1,5 @@
--- Data stage. Prototypes arrive with M1 (controller, cable, drive bay, terminal), after the spec is validated.
+require("prototypes.custom-inputs")
+require("prototypes.entities.blocks")
+require("prototypes.items.cartridges")
+require("prototypes.recipes")
+require("prototypes.technology")

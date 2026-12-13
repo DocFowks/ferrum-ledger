@@ -40,7 +40,7 @@ def ensure_layout(factorio_path: Path, enable_mod: bool = True) -> tuple[Path, P
     write_data = DEV / "write-data"
     mods = DEV / "mods"
     cfg = DEV / "config" / "config.ini"
-    for d in (write_data, mods, cfg.parent, DEV / "saves"):
+    for d in (write_data, write_data / "saves", mods, cfg.parent, DEV / "saves"):  # write-data/saves: /server-save
         d.mkdir(parents=True, exist_ok=True)
     cfg.write_text(
         "[path]\n"

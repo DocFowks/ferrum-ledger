@@ -4,6 +4,7 @@ local T = require("lib.t")
 
 local SUITES = {
   "test_events", "test_storage", "test_selftest",
+  "test_graph", "test_ledger", "test_accept", "test_view", "test_power", "test_actions",
 }
 
 for _, name in ipairs(SUITES) do

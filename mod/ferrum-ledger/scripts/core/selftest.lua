@@ -1,6 +1,10 @@
--- Load-time selftest: cheap invariants checked inside the real game (on_init / on_configuration_changed).
--- Grows with each milestone (pure-logic golden vectors shared with tests/).
+-- Load-time selftest: invariants and golden values checked inside the real game (on_init / on_configuration_changed).
+-- Proves the game's Lua gives what tests/ verified offline, and that every configured prototype exists.
 local Storage = require("scripts.core.storage")
+local Graph = require("scripts.logic.graph")
+local Ledger = require("scripts.logic.ledger")
+local bcfg = require("prototypes.config.blocks")
+local ccfg = require("prototypes.config.cartridges")
 
 local Selftest = {}
 
@@ -13,6 +17,25 @@ function Selftest.run(st)
   end
   check(st.version == Storage.current_version(), "storage version " .. tostring(st.version))
   check(type(st.players) == "table", "storage.players")
+  check(type(st.graph) == "table" and type(st.cartridges) == "table", "storage.graph / cartridges")
+
+  if prototypes then
+    for _, key in ipairs(bcfg.order) do check(prototypes.entity[bcfg[key].name] ~= nil, "entity " .. key) end
+    for _, t in ipairs(ccfg.tiers) do check(prototypes.item[t.item] ~= nil, "item " .. t.item) end
+  end
+
+  -- golden: a 3-block line split in the middle gives 2 networks
+  local G = Graph.new()
+  for i = 1, 3 do Graph.add(G, { id = i, surface = 1, tiles = Graph.rect_tiles(i, 0, 1, 1) }) end
+  check(#Graph.remove(G, 2).parts == 2, "graph split")
+
+  -- golden: ledger fill across two cartridges
+  local carts, net = { Ledger.new_cartridge("t1"), Ledger.new_cartridge("t1") }, {}
+  Ledger.recount(net, carts, ccfg.by_key)
+  local cap = ccfg.by_key.t1.items
+  check(Ledger.insert(net, carts, ccfg.by_key, "iron-plate", cap + 5) == cap + 5, "ledger insert")
+  check(carts[2].items["iron-plate"] == 5 and net.used == cap + 5, "ledger spill")
+
   if #failures > 0 then return false, table.concat(failures, "; ") end
   return true, checks .. " checks"
 end

@@ -1,9 +1,18 @@
 -- Ordered storage migrations. migrations[n] upgrades a table from version n-1 to n.
 -- Rules: append only, never edit a released migration, each one idempotent.
 return {
-  -- v1: initial schema (skeleton). Network tables arrive with M1.
+  -- v1: initial schema (skeleton).
   function(st)
     st.players = st.players or {} -- [player_index] = per-player GUI state
     st.debug = st.debug or false
+  end,
+
+  -- v2: networks (M1). graph = scripts/logic/graph.lua state; blocks carry kind/entity (+ carts for racks);
+  -- graph.nets[id] carries carts (ids), item totals, cores, state, revision.
+  function(st)
+    st.graph = st.graph or { tiles = {}, blocks = {}, nets = {}, next_net = 1 }
+    st.cartridges = st.cartridges or {} -- [id] = {tier, items, total, types}
+    st.next_cartridge = st.next_cartridge or 1
+    st.rack_cursor = st.rack_cursor or 0 -- round-robin position of the rack scan
   end,
 }
