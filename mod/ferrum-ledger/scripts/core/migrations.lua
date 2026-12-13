@@ -30,4 +30,20 @@ return {
       if b.kind == "importer" or b.kind == "exporter" then b.filters = b.filters or {} end
     end
   end,
+
+  -- v5: cartridge ownership (M4). cart_owner[cartridge id] = rack block id; a duplicated cartridge counts once.
+  -- rack_scan = {list = sorted rack ids, cursor}: round-robin rescan spread over the ticks (replaces rack_cursor).
+  function(st)
+    st.rack_scan = st.rack_scan or { list = {}, cursor = 0 }
+    st.rack_cursor = nil
+    st.cart_owner = st.cart_owner or {}
+    local ids = {}
+    for id, b in pairs(st.graph.blocks) do if b.kind == "rack" then ids[#ids + 1] = id end end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      for _, c in ipairs(st.graph.blocks[id].carts or {}) do
+        if st.cart_owner[c] == nil then st.cart_owner[c] = id end
+      end
+    end
+  end,
 }

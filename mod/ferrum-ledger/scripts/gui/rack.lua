@@ -44,7 +44,7 @@ local function build(player, block)
 end
 
 function Rack.on_opened(player, block)
-  Registry.scan_rack(block)
+  Registry.scan_rack(block, true)
   build(player, block)
 end
 
@@ -62,7 +62,7 @@ function Rack.refresh_tick()
       if not (player and player.valid and block) then
         p.rack = nil
       else
-        local changed = Registry.scan_rack(block)
+        local changed = Registry.scan_rack(block, true)
         local net = Registry.net_of_block(block.id)
         if changed or not net or net.id ~= p.rack_net or net.revision ~= p.rack_rev then build(player, block) end
       end

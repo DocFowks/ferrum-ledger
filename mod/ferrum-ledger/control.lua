@@ -68,7 +68,7 @@ events:on(defines.events.on_gui_closed, function(e)
   if e.entity and e.entity.valid then
     local block = Registry.block_of(e.entity)
     if block and block.kind == "rack" then
-      Registry.scan_rack(block)
+      Registry.scan_rack(block, true)
       Rack.on_closed(game.get_player(e.player_index))
     end
   end
@@ -79,7 +79,7 @@ events:on(defines.events.on_gui_opened, function(e)
   local block = e.entity and Registry.block_of(e.entity)
   if block and block.kind == "rack" then Rack.on_opened(game.get_player(e.player_index), block) end
 end)
-events:on_nth_tick(ncfg.rack_scan_period, Registry.scan_tick)
+events:on(defines.events.on_tick, Registry.scan_tick)
 events:on_nth_tick(ncfg.power_check_period, Registry.power_tick)
 events:on_nth_tick(ncfg.gui_refresh_period, Desk.refresh_tick)
 events:on_nth_tick(ncfg.gui_refresh_period, Rack.refresh_tick)

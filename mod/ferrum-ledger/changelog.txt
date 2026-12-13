@@ -1,4 +1,16 @@
 ---------------------------------------------------------------------------------------------------
+Version: 0.4.0
+Date: 2026-12-13
+  Features:
+    - Ledger network: core, lines (shaped joints), cartridge racks, cartridges 4k to 256k (contents stay inside).
+    - Ledger Desk: search by internal or translated name, sort, item-group filter, capacity bar, take a stack,
+      half, all or one, deposit the held stack or the whole inventory.
+    - Rack side panel with the fill level of each cartridge.
+    - Importer and exporter: automatic target with "next target", 5 filters, keep an amount or push.
+    - Technologies: Ledger networks, Ledger flow, Dense cartridges, Vast cartridges.
+  Bugfixes:
+    - A duplicated cartridge counts in one rack only.
+---------------------------------------------------------------------------------------------------
 Version: 0.0.1
 Date: 2026-12-13
   Info:

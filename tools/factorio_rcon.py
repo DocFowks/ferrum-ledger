@@ -10,7 +10,11 @@ Scenarios:
   m2-client French client: translated search, group filter, deposit inventory, rack panel, line shapes
   m3        importer / exporter: pull, filters, keep amount, push, offline, retarget, resync
   m3-client exporter panel and arrows (windowed client)
-  all       smoke, existing, m1, m3 (the scenarios that need no window)
+  m4        edge cases: full network, duplicated cartridges, ownership hand-over
+  perf      ~200 blocks, 64 T4 cartridges, 25 importer/exporter pairs: script ms per tick (target mean < 0.3)
+  mp        client joins a running network, acts, rack mined with terminal open, desk destroyed; CRC checks
+  upgrade   save made with an older version (git tag, --upgrade-from) loads with the current mod
+  all       smoke, existing, upgrade, m1, m3, m4, perf (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
 Everything runs in the isolated .dev/ profile (see factorio_check.py). One test Factorio at a time.
@@ -36,6 +40,7 @@ from project import MOD_NAME  # noqa: E402
 DEV = fc.DEV
 SAVES = DEV / "saves"
 MODS = DEV / "mods"  # replaced by a frozen copy in main(): the mod can be edited while a scenario runs
+UPGRADE_FROM = "m1"  # overridden by --upgrade-from
 MP_FAILS: list[str] = []  # multiplayer sync failures collected by client_session()
 MOD_LUA = f"/sc __{MOD_NAME}__ "  # /sc runs in the scenario's context: this prefix reads the mod's storage
 
@@ -807,12 +812,270 @@ def scenario_m3_client(exe, cfg, seed) -> bool:
     return all(checks.values())
 
 
+def scenario_m4(exe, cfg, seed) -> bool:
+    """Edge cases on a headless server: full network (puts and importers stop, nothing lost), duplicated
+    cartridge counted once (same network and another network), ownership handed over when the first rack dies."""
+    print("== m4 (edge cases)")
+    save = create_save(exe, cfg, "m4", seed + 71)
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    with Server(exe, cfg, save, "m4") as rcon:
+        for _ in range(2):
+            rcon.cmd("/sc rcon.print('ack')")
+        print("  ", lua(rcon, M1_LAYOUT))
+        imp, _ = lua(rcon, M3_LAYOUT).strip().split()
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        net = nets(rcon)[0]["id"]
+        moved = rjson(rcon, DEV_CMD + f"put {net} iron-plate 4000")["moved"]
+        more = rjson(rcon, DEV_CMD + f"put {net} copper-plate 10")["moved"]
+        check("network fills up, then refuses", moved == 4000 and more == 0, f"{moved} then {more}")
+        lua(rcon, "game.surfaces[1].find_entity('steel-chest', {9.5, 0.5}).insert({name = 'copper-plate', count = 100})")
+        time.sleep(3)
+        check("importer leaves items when full", chest_count(rcon, 9.5, 0.5, "copper-plate") == 100)
+
+        cid = lua(rcon, "local r = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}) "
+                        "rcon.print(r.get_inventory(defines.inventory.chest)[1].get_tag('ldg_id'))").strip()
+        lua(rcon, "local s = game.surfaces[1] "
+                  "local r2 = s.create_entity({name = 'ldg-rack', position = {6.5, -0.5}, force = 'player', raise_built = true}) "
+                  "local st = r2.get_inventory(defines.inventory.chest)[1] st.set_stack({name = 'ldg-cartridge-t1', count = 1}) "
+                  f"st.set_tag('ldg_id', {cid}) "
+                  "local r3 = s.create_entity({name = 'ldg-rack', position = {20.5, 20.5}, force = 'player', raise_built = true}) "
+                  "local st3 = r3.get_inventory(defines.inventory.chest)[1] st3.set_stack({name = 'ldg-cartridge-t1', count = 1}) "
+                  f"st3.set_tag('ldg_id', {cid})")
+        rcon.cmd(DEV_CMD + "scan")
+        ns = nets(rcon)
+        main = [n for n in ns if n["id"] == net][0]
+        far = [n for n in ns if n["id"] != net]
+        check("duplicate in the same network counts once", main["capacity"] == 4000 and main["carts"] == [int(cid)],
+              f"cap={main['capacity']} carts={main['carts']}")
+        check("duplicate in another network is ignored", len(far) == 1 and not far[0]["carts"] and not far[0]["items"],
+              str(far))
+        lua(rcon, "game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}).die()")
+        rcon.cmd(DEV_CMD + "scan")
+        ns = nets(rcon)
+        holders = [n for n in ns if n["carts"] == [int(cid)]]  # empty lists come back as {} (Lua table)
+        check("the next rack takes over the cartridge", len(holders) == 1 and holders[0]["items"].get("iron-plate") == 4000,
+              str([(n["id"], n["carts"]) for n in ns]))
+    return all(checks.values())
+
+
+PERF_LAYOUT = """
+local s = game.surfaces[1]
+s.always_day = true
+s.request_to_generate_chunks({60, 0}, 5) s.force_generate_chunk_requests()
+for _, e in pairs(s.find_entities_filtered({area = {{-10, -10}, {130, 10}}})) do
+  if e.valid and e.type ~= 'character' then e.destroy() end end
+local tiles = {} for x = -10, 130 do for y = -10, 10 do tiles[#tiles + 1] = {name = 'refined-concrete', position = {x, y}} end end
+s.set_tiles(tiles)
+local function put(name, x, y) return s.create_entity({name = name, position = {x + 0.5, y + 0.5}, force = 'player', raise_built = true}) end
+s.create_entity({name = 'electric-energy-interface', position = {-3, -3}, force = 'player'})
+s.create_entity({name = 'medium-electric-pole', position = {-1.5, 0.5}, force = 'player'})
+s.create_entity({name = 'ldg-core', position = {1, 1}, force = 'player', raise_built = true})
+for x = 2, LAST do put('ldg-line', x, 0) end
+put('ldg-desk', 2, 1)
+for i = 0, RACKS - 1 do
+  local r = put('ldg-rack', 10 + i, -1)
+  for k = 1, 8 do r.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t4', count = 1}) end
+end
+for k = 0, PAIRS - 1 do
+  local x = 30 + 3 * k
+  put('ldg-importer', x, 1)
+  put('ldg-line', x + 1, 1)
+  put('ldg-exporter', x + 1, 2)
+  s.create_entity({name = 'steel-chest', position = {x + 0.5, 2.5}, force = 'player'})
+end
+rcon.print('perf layout ok')
+"""
+
+
+def scenario_perf(exe, cfg, seed) -> bool:
+    """Big network: ~200 blocks, 64 T4 cartridges, 25 importer/exporter pairs looping items through 25 chests
+    (constant traffic), 100 item kinds stored. Script time per tick from --benchmark-verbose (min of 3 runs)."""
+    print("== perf (big network)")
+    target_ms = 0.3
+    save = create_save(exe, cfg, "perf-base", seed + 81)
+    pairs, racks = 25, 8
+    last = 2 + (200 - 1 - 1 - racks - 3 * pairs) - 1  # backbone so that the block count reaches 200
+    with Server(exe, cfg, save, "perf") as rcon:
+        for _ in range(2):
+            rcon.cmd("/sc rcon.print('ack')")
+        print("  ", lua(rcon, PERF_LAYOUT.replace("LAST", str(last)).replace("RACKS", str(racks)).replace("PAIRS", str(pairs))))
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(2)
+        rcon.cmd(DEV_CMD + "power")
+        ns = nets(rcon)
+        net = ns[0]
+        print(f"  networks={len(ns)} blocks={net['size']} carts={len(net['carts'])} state={net['state']}")
+        names = lua(rcon, "local out = {} for name, p in pairs(prototypes.item) do "
+                          "if p.type == 'item' and not p.hidden and not p.parameter then out[#out + 1] = name end end "
+                          "table.sort(out) rcon.print(table.concat(out, ' ', 1, math.min(100, #out)))").split()
+        for name in names:
+            rcon.cmd(DEV_CMD + f"put {net['id']} {name} 10000")
+        for k in range(pairs):
+            x = 30 + 3 * k
+            exp_unit = lua(rcon, f"rcon.print(game.surfaces[1].find_entity('ldg-exporter', {{{x + 1.5}, 2.5}}).unit_number)").strip()
+            rcon.cmd(DEV_CMD + f"io {exp_unit} filter 1 {names[k % len(names)]}")
+        time.sleep(5)
+        ns = nets(rcon)
+        traffic = rjson(rcon, DEV_CMD + "io " + lua(rcon, "rcon.print(game.surfaces[1].find_entity('ldg-importer', {30.5, 1.5}).unit_number)").strip() + " json")
+        rcon.cmd("/server-save perf-ledger")
+        time.sleep(4)
+    ok_layout = len(ns) == 1 and ns[0]["size"] >= 200 and len(ns[0]["carts"]) == 64 and ns[0]["state"] == "online"
+    print(f"  layout: {ok_layout} blocks={ns[0]['size']} kinds={len(ns[0]['items'])} importer moved={traffic.get('moved')}")
+    perf_save = DEV / "write-data" / "saves" / "perf-ledger.zip"
+    ticks, whole = script_tick_ms(exe, cfg, perf_save, ticks=900, runs=3)
+    mean = sum(ticks) / len(ticks)
+    p99 = ticks[max(0, len(ticks) // 100 - 1)]
+    print(f"  script ms/tick: mean={mean:.4f} p99={p99:.4f} max={ticks[0]:.4f} (target mean < {target_ms}); whole max={whole:.3f}")
+    return ok_layout and (traffic.get("moved") or 0) > 0 and mean < target_ms
+
+
+def scenario_mp(exe, cfg, seed) -> bool:
+    """Multiplayer: the client joins a game where the network already runs (importer/exporter traffic, a desk
+    state), then acts: withdraw, deposit, mines the rack while its terminal is open, the desk is destroyed while
+    open, a line dies (split). CRC forced between steps; no desync allowed, client must stay connected."""
+    print("== mp (join in progress + activity)")
+    save = create_save(exe, cfg, "mp", seed + 91)
+    checks: dict[str, bool] = {}
+    units: dict[str, str] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    def before(rcon):
+        net, imp, exp = m3_setup(rcon)
+        units.update(imp=imp, exp=exp, net=str(net))
+        rcon.cmd(DEV_CMD + f"io {exp} filter 1 copper-plate 200")
+        rcon.cmd(DEV_CMD + f"io {exp} filter 2 iron-plate")  # push: the importer next door pulls it back -> loop
+        rcon.cmd(DEV_CMD + f"put {net} iron-plate 3000")
+        lua(rcon, "game.surfaces[1].find_entity('steel-chest', {9.5, 0.5}).insert({name = 'coal', count = 200})")
+        time.sleep(3)
+
+    def crc(rcon):
+        rcon.cmd("/sc game.force_crc()")
+        time.sleep(2)
+
+    def body(rcon):
+        lua(rcon, "local p = game.players[1] p.teleport({5.5, 3}) p.clear_items_inside()")
+        desk = lua(rcon, "rcon.print(game.surfaces[1].find_entity('ldg-desk', {7.5, 0.5}).unit_number)").strip()
+        rjson(rcon, DEV_CMD + f"open 1 {desk}")
+        crc(rcon)
+        r = rjson(rcon, DEV_CMD + "withdraw 1 copper-plate stack")
+        check("withdraw while io runs", r.get("moved") == 100, str(r))
+        lua(rcon, "game.players[1].cursor_stack.set_stack({name = 'stone-brick', count = 40})")
+        r = rjson(rcon, DEV_CMD + "deposit 1")
+        check("deposit while io runs", r.get("moved") == 40, str(r))
+        crc(rcon)
+        mined = lua(rcon, "local p = game.players[1] local r = game.surfaces[1].find_entity('ldg-rack', {6.5, 0.5}) "
+                          "rcon.print(tostring(p.mine_entity(r, true)))").strip()
+        time.sleep(1)
+        tagged = lua(rcon, "local inv = game.players[1].get_main_inventory() local n = 0 for i = 1, #inv do "
+                           "local st = inv[i] if st.valid_for_read and st.name:find('ldg%-cartridge') and st.get_tag('ldg_id') then n = n + 1 end end "
+                           "rcon.print(n)").strip()
+        frame = lua(rcon, "rcon.print(game.players[1].gui.screen.ldg_desk and 1 or 0)").strip()
+        ns = nets(rcon)
+        check("rack mined with the terminal open: cartridges kept, terminal alive", mined == "true" and tagged == "2"
+              and frame == "1" and all(not n["items"] for n in ns), f"mined={mined} tagged={tagged} frame={frame}")
+        crc(rcon)
+        lua(rcon, "game.surfaces[1].find_entity('ldg-desk', {7.5, 0.5}).die()")
+        time.sleep(1)
+        frame = lua(rcon, "rcon.print(game.players[1].gui.screen.ldg_desk and 1 or 0)").strip()
+        check("desk destroyed: its terminal closes", frame == "0", f"frame={frame}")
+        lua(rcon, "game.surfaces[1].find_entity('ldg-line', {3.5, 0.5}).die()")
+        check("line dies: network splits", len(nets(rcon)) >= 2)
+        for _ in range(3):
+            crc(rcon)
+
+    client_session(exe, cfg, save, "mp", body, locale="fr", before=before)
+    return all(checks.values())
+
+
+def old_mods(rev: str) -> Path:
+    """Mods folder holding the mod as it was at git revision `rev` (tag or commit), for upgrade tests."""
+    import shutil
+    import tarfile
+    import io as _io
+    root = DEV / "old-mods" / rev
+    if root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True)
+    rel = fc.MOD_SRC.relative_to(fc.ROOT).as_posix()
+    data = subprocess.run(["git", "-C", str(fc.ROOT), "archive", "--format=tar", rev, rel], capture_output=True, check=True).stdout
+    with tarfile.open(fileobj=_io.BytesIO(data)) as tar:
+        tar.extractall(root / "src", filter="data")
+    shutil.copytree(root / "src" / rel, root / MOD_NAME)
+    shutil.rmtree(root / "src")
+    (root / "mod-list.json").write_text(json.dumps({"mods": [{"name": "base", "enabled": True},
+                                                             {"name": MOD_NAME, "enabled": True}]}), encoding="utf-8")
+    return root
+
+
+def scenario_upgrade(exe, cfg, seed) -> bool:
+    """A save made with an older version of the mod (git tag, --upgrade-from) loads with the current one:
+    networks, items and cartridges kept, storage migrated to the current schema, new features work on it."""
+    global MODS
+    rev = UPGRADE_FROM
+    print(f"== upgrade (save from {rev} -> current)")
+    checks: dict[str, bool] = {}
+
+    def check(name, cond, info=""):
+        checks[name] = bool(cond)
+        print(f"  {'OK ' if cond else 'FAIL'} {name} {info}", flush=True)
+
+    current, current_check = MODS, fc.MODS_DIR
+    MODS = fc.MODS_DIR = old_mods(rev)  # both the server and --create (factorio_check.run) use the old mod
+    try:
+        save = create_save(exe, cfg, "upgrade-base", seed + 101)
+        with Server(exe, cfg, save, "upgrade-old") as rcon:
+            for _ in range(2):
+                rcon.cmd("/sc rcon.print('ack')")
+            lua(rcon, M1_LAYOUT)
+            rcon.cmd(DEV_CMD + "scan")
+            time.sleep(2)
+            rcon.cmd(DEV_CMD + "power")
+            net = nets(rcon)[0]["id"]
+            rcon.cmd(DEV_CMD + f"put {net} iron-plate 1234")
+            rcon.cmd(DEV_CMD + f"put {net} copper-plate 321")
+            old = nets(rcon)
+            old_version = mod_storage_version(rcon)
+            rcon.cmd("/server-save upgrade-old")
+            time.sleep(4)
+    finally:
+        MODS, fc.MODS_DIR = current, current_check
+    old_save = DEV / "write-data" / "saves" / "upgrade-old.zip"
+    check("old save written", old_save.exists(), f"schema v{old_version}")
+    with Server(exe, cfg, old_save, "upgrade-new") as rcon:
+        version = mod_storage_version(rcon)
+        time.sleep(2)
+        new = nets(rcon)
+        check("storage migrated", version.isdigit() and int(version) > int(old_version), f"v{old_version} -> v{version}")
+        check("networks, items and cartridges kept", [(n["items"], n["carts"]) for n in new] == [(n["items"], n["carts"]) for n in old],
+              str(new[:1]))
+        imp, _ = lua(rcon, M3_LAYOUT).strip().split()
+        lua(rcon, "game.surfaces[1].find_entity('steel-chest', {9.5, 0.5}).insert({name = 'coal', count = 30})")
+        time.sleep(3)
+        check("new features work on the old save (importer)", nets(rcon)[0]["items"].get("coal") == 30, str(nets(rcon)[0]["items"]))
+    log = (DEV / "server-upgrade-new.log").read_text(encoding="utf-8", errors="replace")
+    check("selftest after migration", "selftest OK" in log)
+    return all(checks.values())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
                     help="all, or one or more (comma separated) of the scenario names below")
     ap.add_argument("--seed", type=int, default=424242)
+    ap.add_argument("--upgrade-from", default="m1", help="git tag or commit of the old version (upgrade scenario)")
     args = ap.parse_args()
+    global UPGRADE_FROM
+    UPGRADE_FROM = args.upgrade_from
     env = fc.load_env()
     if not env.get("FACTORIO_PATH"):
         print("FACTORIO_PATH missing", file=sys.stderr)
@@ -821,9 +1084,11 @@ def main() -> int:
     global MODS
     MODS = freeze_mods()
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client}
-    headless = ["smoke", "existing", "m1", "m3"]
-    names = headless if args.scenario == "all" else args.scenario.split(",")
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client, "m4": scenario_m4, "perf": scenario_perf, "mp": scenario_mp, "upgrade": scenario_upgrade}
+    headless = ["smoke", "existing", "upgrade", "m1", "m3", "m4", "perf"]
+    names = []
+    for n in args.scenario.split(","):  # "all" expands to the headless set, and may be combined: all,mp
+        names += headless if n == "all" else [n]
     unknown = [n for n in names if n not in runs]
     if unknown:
         print("unknown scenario(s):", unknown, "- known:", sorted(runs), file=sys.stderr)

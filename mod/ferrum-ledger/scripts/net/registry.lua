@@ -3,6 +3,8 @@
 local Graph = require("scripts.logic.graph")
 local Ledger = require("scripts.logic.ledger")
 local Power = require("scripts.logic.power")
+local Owners = require("scripts.logic.owners")
+local IO = require("scripts.logic.io")
 local bcfg = require("prototypes.config.blocks")
 local ccfg = require("prototypes.config.cartridges")
 local ncfg = require("prototypes.config.network")
@@ -111,7 +113,8 @@ function Registry.power_tick()
 end
 
 --- Reads a rack's slots; returns true when its cartridge list changed (the network is then rebuilt).
-function Registry.scan_rack(block)
+--- `describe`: also writes each cartridge's fill level into its description (when a player looks at the rack).
+function Registry.scan_rack(block, describe_carts)
   local e = block.entity
   if not (e and e.valid) then return false end
   local inv = e.get_inventory(defines.inventory.chest)
@@ -122,11 +125,17 @@ function Registry.scan_rack(block)
       local id = cartridge_id(stack)
       if id then
         carts[#carts + 1] = id
-        describe(stack, storage.cartridges[id])
+        if describe_carts then describe(stack, storage.cartridges[id]) end
       end
     end
   end
   local old, changed = block.carts or {}, false
+  carts = Owners.claim(storage.cart_owner, block.id, carts, old, function(rack, id)
+    local b = G().blocks[rack]
+    if not b or not b.carts then return false end
+    for _, c in ipairs(b.carts) do if c == id then return true end end
+    return false
+  end)
   if #old ~= #carts then changed = true else
     for i = 1, #carts do if carts[i] ~= old[i] then changed = true break end end
   end
@@ -137,19 +146,26 @@ function Registry.scan_rack(block)
   return changed
 end
 
---- Round-robin rack scan: a few racks per pass, in unit-number order.
-function Registry.scan_tick()
-  local racks = {}
-  for id, b in pairs(G().blocks) do if b.kind == "rack" then racks[#racks + 1] = id end end
-  if #racks == 0 then return end
-  table.sort(racks)
-  local start = storage.rack_cursor or 0
-  local i0 = 1
-  for i, id in ipairs(racks) do if id > start then i0 = i break end if i == #racks then i0 = 1 end end
-  for k = 0, math.min(ncfg.racks_per_scan, #racks) - 1 do
-    local id = racks[(i0 - 1 + k) % #racks + 1]
-    Registry.scan_rack(G().blocks[id])
-    storage.rack_cursor = id
+--- Rebuilds the sorted rack list used by the round-robin scan (on rack add / remove).
+function Registry.reindex_racks()
+  local list = {}
+  for id, b in pairs(G().blocks) do if b.kind == "rack" then list[#list + 1] = id end end
+  table.sort(list)
+  storage.rack_scan.list = list
+  if storage.rack_scan.cursor > #list then storage.rack_scan.cursor = 0 end
+end
+
+--- Round-robin rack scan, spread over the ticks (catches cartridges moved by inserters or robots).
+function Registry.scan_tick(e)
+  local list = storage.rack_scan.list
+  local n = #list
+  if n == 0 then return end
+  if e.tick % IO.step(n, ncfg.rack_cycle_ticks) ~= 0 then return end
+  local idx
+  idx, storage.rack_scan.cursor = IO.slice(n, storage.rack_scan.cursor, ncfg.rack_cycle_ticks)
+  for _, i in ipairs(idx) do
+    local b = G().blocks[list[i]]
+    if b then Registry.scan_rack(b) end
   end
 end
 
@@ -185,6 +201,7 @@ function Registry.add_entity(entity, keep)
   if kind == "rack" then
     block.carts = {}
     Registry.scan_rack(block) -- rebuilds when it holds cartridges
+    Registry.reindex_racks()
   end
   Registry.rebuild(r.net)
   if bcfg.io_kinds[kind] and Registry.hooks.io_added then Registry.hooks.io_added(block) end
@@ -206,10 +223,16 @@ function Registry.remove_entity(entity, died)
       end
     end
   end
+  if block.kind == "rack" then
+    for _, id in ipairs(block.carts or {}) do
+      if storage.cart_owner[id] == block.id then storage.cart_owner[id] = nil end
+    end
+  end
   local near = Graph.neighbours(G(), block.id)
   local r = Graph.remove(G(), block.id)
   shape_lines(near)
   for _, nid in ipairs(r.parts) do Registry.rebuild(nid) end
+  if block.kind == "rack" then Registry.reindex_racks() end
   if bcfg.io_kinds[block.kind] then
     if block.arrow and block.arrow.valid then block.arrow.destroy() end
     if Registry.hooks.io_removed then Registry.hooks.io_removed(block) end
@@ -226,6 +249,7 @@ function Registry.resync()
     if b.arrow and b.arrow.valid then b.arrow.destroy() end
   end
   storage.graph = Graph.new()
+  storage.cart_owner = {} -- racks claim their cartridges again while being re-added
   local n = 0
   for _, surface in pairs(game.surfaces) do
     for _, e in ipairs(surface.find_entities_filtered({ name = Registry.NAMES })) do
@@ -238,6 +262,7 @@ function Registry.resync()
       n = n + 1
     end
   end
+  Registry.reindex_racks()
   Log.info("resync: " .. n .. " block(s)")
 end
 
