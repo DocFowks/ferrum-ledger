@@ -2,7 +2,11 @@
 
 Pour la session « assets » (workflow Nano Banana et grade vers le style vanilla, `tools/assets/**` de Brood Delve).
 
-**En attendant** : des sprites vanilla recolorés en ambre (`prototypes/retint.lua`). Ne rien générer ici.
+**Prompts prêts** : [prompts/assets-nano-banana/2026-12-13-ferrum-ledger.md](prompts/assets-nano-banana/2026-12-13-ferrum-ledger.md) (10 planches, références dans `asset-refs/`).
+
+**Animations** : seul le noyau anime son sprite (EEI). La baie, le pupitre et les IO ont un corps statique et une surcouche de lumière animée (`rendering.draw_animation`), jouée quand le réseau est en ligne.
+
+**En attendant** : des sprites vanilla recolorés en ambre (`prototypes/retint.lua`).
 
 **Direction artistique** : industriel-comptable. Acier gris brossé, rivets, plaques gravées, accents ambre (`#FFB840`) et voyants. Aucune ressemblance avec le mod Minecraft d'origine : pas de blocs cubiques ni de palette bleu-gris de type « disque dur ».
 
@@ -23,8 +27,8 @@ Les dimensions des calques sont en pixels haute résolution.
 | `ldg-line` | 1×1 | 64×64 × 16 variantes | 64×64 × 16 | — | gaine d'acier à rainure ambre. Les 16 formes suivent `prototypes/config/line_shapes.lua` : single, 4 bouts, 2 droites, 4 coins, 4 T, croix. Rendu au niveau du sol (`floor-mechanics`) |
 | `ldg-rack` | 1×1 | ~66×76 | ~90×50 | 8 petits voyants (1 par emplacement) | baie à tiroirs ; les tiroirs pleins peuvent passer en overlay plus tard (M4+) |
 | `ldg-desk` | 1×1 | ~70×90 | ~100×50 | écran ambre (light) | pupitre incliné, écran et clavier |
-| `ldg-importer` (M3) | 1×1, 4 directions | ~64×80 × 4 | ×4 | flèche ambre entrante | entonnoir vers le réseau |
-| `ldg-exporter` (M3) | 1×1, 4 directions | ~64×80 × 4 | ×4 | flèche ambre sortante | buse depuis le réseau |
+| `ldg-importer` | 1×1, sans direction | ~64×80 | ~90×50 | voyants verts, surcouche animée 4 images | entonnoir à rouleaux ; la flèche de cible est dessinée par script |
+| `ldg-exporter` | 1×1, sans direction | ~64×80 | ~90×50 | voyant rouge-orangé, surcouche animée 4 images | dôme à buse et piston |
 | remnants | 1×1 et 2×2 | ~100×100 | — | — | débris d'acier ; en attendant, `small-remnants` et `medium-remnants` |
 
 ## Icônes (64 px avec mipmaps)

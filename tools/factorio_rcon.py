@@ -14,6 +14,7 @@ Scenarios:
   perf      ~200 blocks, 64 T4 cartridges, 25 importer/exporter pairs: script ms per tick (target mean < 0.3)
   mp        client joins a running network, acts, rack mined with terminal open, desk destroyed; CRC checks
   upgrade   save made with an older version (git tag, --upgrade-from) loads with the current mod
+  refs      reference screenshots of every block next to vanilla siblings (asset-refs/, for Nano Banana)
   all       smoke, existing, upgrade, m1, m3, m4, perf (the scenarios that need no window)
 
 Usage: python -I tools/factorio_rcon.py [scenario[,scenario...]] [--seed N]
@@ -1067,6 +1068,85 @@ def scenario_upgrade(exe, cfg, seed) -> bool:
     return all(checks.values())
 
 
+REFS_LAYOUT = """
+local s = game.surfaces[1]
+s.request_to_generate_chunks({10, 0}, 3) s.force_generate_chunk_requests()
+for _, e in pairs(s.find_entities_filtered({area = {{-14, -14}, {40, 22}}})) do
+  if e.valid and e.type ~= 'character' then e.destroy() end end
+local tiles = {}
+for x = -14, 40 do for y = -14, 22 do tiles[#tiles + 1] = {name = 'grass-1', position = {x, y}} end end
+for x = 26, 38 do for y = -6, 4 do tiles[#tiles + 1] = {name = 'refined-concrete', position = {x, y}} end end
+s.set_tiles(tiles)
+s.destroy_decoratives({area = {{-14, -14}, {40, 22}}})
+local function put(name, x, y, raise) return s.create_entity({name = name, position = {x, y}, force = 'player', raise_built = raise ~= false}) end
+s.create_entity({name = 'electric-energy-interface', position = {-10, 14}, force = 'player'})
+put('substation', -8, 14, false) put('substation', 10, 14, false) put('substation', 28, 14, false)
+put('ldg-core', 1, 1)
+put('ldg-line', 2.5, 0.5) put('ldg-line', 3.5, 0.5)
+local rack = put('ldg-rack', 4.5, 0.5)
+rack.get_inventory(defines.inventory.chest).insert({name = 'ldg-cartridge-t1', count = 1})
+put('ldg-desk', 5.5, 0.5)
+put('steel-chest', 6.5, -0.5, false) put('steel-chest', 7.5, 1.5, false)
+put('ldg-importer', 6.5, 0.5) put('ldg-exporter', 7.5, 0.5)
+put('accumulator', 1, 7, false) put('steel-chest', 3.5, 6.5, false) put('constant-combinator', 5.5, 6.5, false)
+put('iron-chest', 7.5, 6.5, false) put('fast-inserter', 8.5, 6.5, false)
+local am = put('assembling-machine-2', 11.5, 6.5, false) am.set_recipe('iron-gear-wheel') am.insert({name = 'iron-plate', count = 200}) put('roboport', 16, 7, false) put('small-lamp', 9.5, 8.5, false)
+put('heat-pipe', 13.5, 2.5, false) put('heat-pipe', 14.5, 2.5, false) put('heat-pipe', 14.5, 1.5, false)
+for _, p in ipairs({{28, -4}, {27, -4}, {29, -4}, {28, -5}, {28, -3}, {33, -4}, {32, -4}, {34, -4}, {33, -3}, {37, -4}, {37, -5}, {36, -4}, {27, 1}, {28, 1}, {29, 1}, {32, 0}, {32, 1}, {32, 2}, {36, 1}}) do
+  s.create_entity({name = 'ldg-line', position = {p[1] + 0.5, p[2] + 0.5}, force = 'player', raise_built = true})
+end
+local p = game.players[1] p.teleport({0, 30}) p.character.destructible = false
+rcon.print('refs layout ok')"""
+
+
+def scenario_refs(exe, cfg, seed) -> bool:
+    """Windowed client: reference screenshots of every block as it looks now, next to its vanilla siblings
+    (day and night), for the Nano Banana asset prompts. Copied to asset-refs/ (git-ignored: vanilla art)."""
+    print("== refs (asset reference screenshots)")
+    save = create_save(exe, cfg, "refs", seed + 111)
+    shots_dir = DEV / "client-write-data" / "script-output"
+    # name, position, zoom, daytime (0 = noon, 0.5 = midnight)
+    plan = [
+        ("ref-01-ledger-row", "{4.5, 1}", 2.2, 0),
+        ("ref-02-vanilla-row", "{8, 7}", 1.6, 0),
+        ("ref-03-core", "{1.5, 1}", 4, 0),
+        ("ref-04-rack-desk", "{5, 0.6}", 5, 0),
+        ("ref-05-importer-exporter", "{7, 0.6}", 5, 0),
+        ("ref-06-line-shapes", "{32.5, -1.5}", 2.6, 0),
+        ("ref-07-vanilla-closeup", "{11.5, 6.8}", 3.5, 0),
+        ("ref-08-night", "{6, 4}", 1.6, 0.5),
+        ("ref-09-whole", "{10, 3}", 1, 0),
+    ]
+    for name, *_ in plan:
+        if (shots_dir / f"{name}.png").exists():
+            (shots_dir / f"{name}.png").unlink()
+
+    def body(rcon):
+        r = lua(rcon, REFS_LAYOUT).strip()
+        print("  ", r)
+        if r != "refs layout ok":
+            raise RuntimeError(f"refs layout failed: {r}")
+        rcon.cmd(DEV_CMD + "scan")
+        time.sleep(3)
+        for name, pos, zoom, daytime in plan:
+            rcon.cmd("/sc local p = game.players[1] game.take_screenshot({player = p, by_player = p, path = '" + name + ".png', "
+                     f"position = {pos}, resolution = {{1920, 1080}}, zoom = {zoom}, daytime = {daytime}, "
+                     "show_gui = false, show_entity_info = false, anti_alias = true})")
+            time.sleep(3)
+
+    client_session(exe, cfg, save, "refs", body)
+    out = fc.ROOT / "asset-refs" / "screens"
+    out.mkdir(parents=True, exist_ok=True)
+    got = []
+    for name, *_ in plan:
+        src = shots_dir / f"{name}.png"
+        if src.exists():
+            (out / src.name).write_bytes(src.read_bytes())
+            got.append(name)
+    print(f"  {len(got)}/{len(plan)} screenshots -> {out}")
+    return len(got) == len(plan)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("scenario", nargs="?", default="all",
@@ -1084,7 +1164,7 @@ def main() -> int:
     global MODS
     MODS = freeze_mods()
     runs = {"smoke": scenario_smoke, "existing": scenario_existing, "capture": scenario_capture,
-            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client, "m4": scenario_m4, "perf": scenario_perf, "mp": scenario_mp, "upgrade": scenario_upgrade}
+            "mp-probe": scenario_mp_probe, "m1": scenario_m1, "m1-client": scenario_m1_client, "m2-client": scenario_m2_client, "m3": scenario_m3, "m3-client": scenario_m3_client, "m4": scenario_m4, "perf": scenario_perf, "mp": scenario_mp, "upgrade": scenario_upgrade, "refs": scenario_refs}
     headless = ["smoke", "existing", "upgrade", "m1", "m3", "m4", "perf"]
     names = []
     for n in args.scenario.split(","):  # "all" expands to the headless set, and may be combined: all,mp
